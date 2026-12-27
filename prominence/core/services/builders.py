@@ -66,16 +66,12 @@ def build_missile_blast_write_service(session, **kwargs) -> Optional[WriteServic
 
 
 def _build_write_service(session, purpose: str, **kwargs) -> Optional[WriteService]:  # line 140
-    holder = getattr(session, 'holder', None)
-    if holder is None:
-        _log.warning('write service for %s refused: no session holder', purpose)
+    if session is None:
         return None
 
-    profile = getattr(session, 'profile', None)
-    if profile is None:
+    client_key = getattr(session, 'profile_key', None)
+    if client_key is None:
         return None
-
-    client_key: str = profile.key
 
     if not write_policy.is_allowed(client_key, purpose):
         return None
