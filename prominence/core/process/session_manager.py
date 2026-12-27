@@ -17,6 +17,7 @@ class Session:
     """Live session: holds the reader, bases, profile, and game pack."""
     pid: int
     profile_key: str
+    profile: Any = field(repr=False, default=None)
     _reader: Any = field(repr=False, default=None)
     _bases: dict = field(default_factory=dict)
     _gear: Optional[str] = None
@@ -106,8 +107,8 @@ class SessionManager:
             else:
                 _log.warning("attach: native extension does not support profile %s", profile.key)
 
-        session = Session(pid=pid, profile_key=profile.key, _reader=reader,
-                          _bases=bases, _game_pack=game_pack)
+        session = Session(pid=pid, profile_key=profile.key, profile=profile,
+                          _reader=reader, _bases=bases, _game_pack=game_pack)
         self._session = session
         _log.info("attach: session established pid=%d profile=%s", pid, profile.key)
         return session
