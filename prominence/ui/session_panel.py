@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from prominence.core.ct.profiles import ALL_PROFILES
+from prominence.core.process.session_manager import AttachError, Session, SessionManager
+from prominence.game_pack_local import available_packs, load_game_pack
+
+_log = logging.getLogger(__name__)
+
+_DATA_DIR = Path(__file__).resolve().parents[2] / 'data' / 'game_packs'
+
+
+class SessionPanel(QWidget):
+    attached = Signal(object)   # Session
+    detached = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._sm = SessionManager()
+        self._build_ui()
+        self._refresh_packs()
+
+    def _build_ui(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(6, 4, 6, 4)
+        root.setSpacing(4)
+
+        row1 = QHBoxLayout()
+        row1.addWidget(QLabel("Profile:"))
+        self._profile_combo = QComboBox()
+        for p in ALL_PROFILES:
+            self._profile_combo.addItem(p.key, userData=p)
+        row1.addWidget(self._profile_combo)
+
+        row1.addWidget(QLabel("Pack:"))
+        self._pack_combo = QComboBox()
+        row1.addWidget(self._pack_combo)
+
+        self._btn = QPushButton("Attach")
+        self._btn.clicked.connect(self._on_btn)
+        row1.addWidget(self._btn)
+        row1.addStretch()
+        root.addLayout(row1)
+
+        self._status_label = QLabel("○ Not attached")
+        root.addWidget(self._status_label)
+
+    def _refresh_packs(self):
+        self._pack_combo.clear()
+        packs = available_packs(_DATA_DIR)
+        for name, path in packs.items():
+            self._pack_combo.addItem(name, userData=path)
+        if not packs:
+            self._pack_combo.addItem("(no packs found)", userData=None)
+
+    def _on_btn(self):
+        if self._sm.is_attached:
+            self._do_detach()
+        else:
+            self._do_attach()
+
+    def _do_attach(self):
+        profile = self._profile_combo.currentData()
+        pack_path: Optional[Path] = self._pack_combo.currentData()
+        if profile is None:
+            QMessageBox.warning(self, "Attach", "No profile selected.")
+            return
+        if pack_path is None:
+            QMessageBox.warning(self, "Attach", "No game pack selected.")
+            return
+        try:
+            game_pack = load_game_pack(pack_path)
+            session = self._sm.attach(profile, game_pack)
+        except AttachError as exc:
+            QMessageBox.critical(self, "Attach failed", str(exc.reason))
+            return
+        except Exception as exc:
+            QMessageBox.critical(self, "Attach failed", str(exc))
+            return
+        self._status_label.setText(f"● Attached (pid {session.pid})")
+        self._btn.setText("Detach")
+        self.attached.emit(session)
+        _log.info("session_panel: attached pid=%d", session.pid)
+
+    def _do_detach(self):
+        self._sm.detach()
+        self._status_label.setText("○ Not attached")
+        self._btn.setText("Attach")
+        self.detached.emit()
+        _log.info("session_panel: detached")
+
+    @property
+    def session_manager(self) -> SessionManager:
+        return self._sm
