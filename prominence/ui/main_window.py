@@ -4,16 +4,14 @@ import sys
 
 from PySide6.QtWidgets import (
     QApplication,
-    QDialog,
-    QLabel,
     QMainWindow,
-    QMenuBar,
     QMessageBox,
     QVBoxLayout,
     QWidget,
 )
 
 from prominence.ui.features_panel import FeaturesPanel
+from prominence.ui.game_pack_editor import GamePackEditor
 from prominence.ui.session_panel import SessionPanel
 
 _VERSION = '0.1.0-standalone'
@@ -57,10 +55,7 @@ class MainWindow(QMainWindow):
         about_act.triggered.connect(self._show_about)
 
     def _open_gamepack_editor(self):
-        dlg = QDialog(self)
-        dlg.setWindowTitle("GamePack Editor")
-        layout = QVBoxLayout(dlg)
-        layout.addWidget(QLabel("GamePack Editor (not built)"))
+        dlg = GamePackEditor(self)
         dlg.exec()
 
     def _show_about(self):
