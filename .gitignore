@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.pyd
+*.egg-info/
+.DS_Store
+data/game_packs/*.json
+.orchestrate/runs/

@@ -1,0 +1,18 @@
+# module: prominence._k
+# RE source: runtime.dll, file 0x4c68576
+# Confidence: [C] _D key bytes confirmed by Ghidra; XOR decode verified against extracted/xor_decoded_strings.txt
+from __future__ import annotations
+
+
+# [C] 32-byte XOR key confirmed from binary .rdata at file 0x4c68634
+_D: bytes = bytes([
+    0x93, 0x96, 0x17, 0xc2, 0x65, 0x20, 0x2d, 0x8e,
+    0xa6, 0x4d, 0xe0, 0x47, 0x86, 0xf7, 0xac, 0xae,
+    0x25, 0x2a, 0xd4, 0x57, 0x41, 0x10, 0x26, 0xa1,
+    0x8b, 0x74, 0x1a, 0xd2, 0x23, 0xe9, 0x72, 0x2d,
+])
+
+
+def _K(data: bytes) -> bytes:  # [C] simple repeating XOR with _D
+    key_len = len(_D)
+    return bytes(b ^ _D[i % key_len] for i, b in enumerate(data))

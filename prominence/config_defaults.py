@@ -1,0 +1,40 @@
+# module: prominence.config_defaults
+# RE source: runtime.dll, constant pool strings
+# Confidence: [C] key names confirmed from binary string pool; default values [I]
+from __future__ import annotations
+
+# [C] Auth API base URL confirmed from binary strings
+_DEFAULTS: dict[str, object] = {
+    'auth_api_base': 'https://daat-admin-web.vercel.app',  # [C]
+    'auto_update_check': True,          # [I]
+    'show_whats_new': True,             # [I]
+    'last_update_skip': '',             # [I]
+    'ui_widget_layout_by_build': True,  # [I]
+    'theme': 'default',                 # [I]
+    'theme_mode': 'dark',               # [I]
+    'theme_accent': '',                 # [I]
+    'theme_density': 0,                 # [I]
+    'theme_text_scale': 1.0,            # [I]
+    'overlay_show': True,               # [I]
+    'overlay_instructions_show': True,  # [I]
+    'overlay_status_show': True,        # [I]
+    'overlay_fps_show': False,          # [I]
+    'buff_cue_show': True,              # [I]
+    'missile_info_show': True,          # [I]
+    'overlay_dps_meter_show': False,    # [I]
+    'overlay_features_show': True,      # [I]
+    'overlay_mothership_board_show': False,  # [I]
+    'auto_start_game': False,           # [I]
+    'start_game_exe': '',               # [I]
+    'launcher_click_delay_sec': 1.0,    # [I]
+    'auto_login_when_disconnected': False,  # [I]
+    'poll_fast_ms': 50,                 # [I]
+    'poll_slow_ms': 500,                # [I]
+    'keybinds_profiles_json': '{}',     # [I]
+    'skill_layout_json': '{}',          # [I]
+    'equip_presets_json': '{}',         # [I]
+    'special_presets_json': '{}',       # [I]
+    'fast_travel_spots_json': '{}',     # [I]
+    'auto_farm_world_spots_json': '{}', # [I]
+    'popup_rules_json': '{}',           # [I]
+}
