@@ -3,6 +3,7 @@
 # Confidence: [C] all function names, error class names, constant/tag names confirmed; bodies [I]
 from __future__ import annotations
 
+import ctypes
 import logging
 import time
 from typing import Optional, Protocol
@@ -22,7 +23,7 @@ class NullPointerError(ResolveError):  # [C]
 
 # Rate-limiting state for resolve failure logs [I]
 _RESOLVE_LOG_INTERVAL_S: float = 30.0  # [I] exact value
-_last_log_time: dict[str, float] = {}
+_last_log_time: dict[int, float] = {}
 
 # Entry kind tags [C]
 _A      = '_A'
@@ -44,66 +45,53 @@ class SessionLike(Protocol):  # line 27 [C]
 
 
 def _should_log_resolve_failure(entry: object) -> bool:  # line 19 [C]
-    # Rate-limits resolve failure logging to once per _RESOLVE_LOG_INTERVAL_S [I]
-    key = getattr(entry, 'key', repr(entry))
     now = time.monotonic()
-    if now - _last_log_time.get(key, 0.0) >= _RESOLVE_LOG_INTERVAL_S:
-        _last_log_time[key] = now
+    if now - _last_log_time.get(id(entry), 0.0) >= _RESOLVE_LOG_INTERVAL_S:
+        _last_log_time[id(entry)] = now
         return True
     return False
 
 
 def _entry_gear(entry: object, session: object) -> str | None:  # line 33 [C]
-    # Returns the active gear slot for entry in session [I]
-    return None  # [I]
+    return getattr(session, '_gear', None)
 
 
 def resolve_address(session: object, entry: object) -> int | None:  # line 45 [C]
-    # Main address resolution entry point.
-    # Resolves an AddressExpr/CheatEntry to a concrete game memory address.
-    # Follows pointer chain, handles ANCHOR/module-relative. [C description]
-    # Returns None on failure (and logs if _should_log_resolve_failure). [C]
-    try:
-        return _resolve(session, entry)
-    except (ResolveError, NullPointerError):
+    bases = getattr(session, '_bases', {})
+    expr = getattr(entry, 'expr', entry)
+    base_or_zero = 0
+    if hasattr(expr, 'is_module_relative') and expr.is_module_relative():
+        module_base = getattr(expr, 'module_base', None)
+        base_or_zero = bases.get(module_base)
+        if base_or_zero is None:
+            if _should_log_resolve_failure(entry):
+                _log.debug('resolve_address: module_base %r not in bases for %r', module_base, entry)
+            return None
+    addr = base_or_zero + getattr(expr, 'offset', 0)
+    if hasattr(entry, 'has_pointer_chain') and entry.has_pointer_chain():
+        try:
+            addr = session._reader.read_ptr64(addr) + getattr(expr, 'final_offset', 0)
+        except Exception:
+            if _should_log_resolve_failure(entry):
+                _log.debug('resolve_address: pointer chain read failed for %r', entry)
+            return None
+    if addr == 0:
         if _should_log_resolve_failure(entry):
-            _log.debug('resolve_address failed for %r', entry)
+            _log.debug('resolve_address: resolved to null for %r', entry)
         return None
-    except Exception:
-        return None
-
-
-def _resolve(session: object, entry: object) -> int | None:  # [I] internal
-    expr = getattr(entry, 'expr', None)
-    if expr is None:
-        return None
-    reader = getattr(getattr(session, 'memory', None), 'reader', None)
-    if reader is None:
-        return None
-    # [I] actual resolution logic depends on expr.base, offsets, module fields
-    return None
+    return addr
 
 
 def _last_hop(entry: object, addr: int) -> int:  # line 76 [C]
-    # Applies the last pointer dereference in a chain [I]
-    return addr  # [I]
+    return addr + getattr(entry, 'final_offset', 0)
 
 
 def _native_row(session: object, entry: object) -> object | None:  # line 82 [C]
-    # Looks up native row for an entry from session memory reader [I]
-    return None  # [I]
+    return None
 
 
 def read_all(session: object, entries: list) -> dict:  # line 96 [C]
-    # Resolves and reads all entries, returning {key: value} [I]
-    result = {}
-    for entry in entries:
-        try:
-            value = read_value(session, entry)
-            result[getattr(entry, 'key', id(entry))] = value
-        except Exception:
-            pass
-    return result
+    return {id(e): _read_quietly(session, e) for e in entries}
 
 
 def _read_quietly(session: object, entry: object) -> object | None:  # line 126 [C]
@@ -114,31 +102,31 @@ def _read_quietly(session: object, entry: object) -> object | None:  # line 126 
 
 
 def read_value(session: object, entry: object) -> object:  # line 133 [C]
-    # Resolves address then dispatches by entry.value_type [C]
     addr = resolve_address(session, entry)
-    if addr is None:
-        raise ResolveError(f'Could not resolve address for {entry!r}')
-    return _dispatch(session, entry, addr)
+    return _dispatch(session, entry, addr) if addr else None
 
 
 def _dispatch(session: object, entry: object, addr: int) -> object:  # line 174 [C]
-    # Type-based read dispatch [I] — reader calls inferred from ValueType
-    reader = getattr(getattr(session, 'memory', None), 'reader', None)
-    vt = getattr(entry, 'value_type', ValueType.UNKNOWN)
+    reader = getattr(session, '_reader', None)
+    vt = getattr(entry, 'value_type', None)
     if reader is None:
-        raise ResolveError('No memory reader on session')
+        return None
     if vt == ValueType.FLOAT:
         return reader.read_f32(addr)
     if vt == ValueType.DOUBLE:
         return reader.read_f64(addr)
-    if vt in (ValueType.DWORD, ValueType.INT32):
+    if vt in (ValueType.INT32, ValueType.DWORD):
         return reader.read_i32(addr)
-    if vt in (ValueType.QWORD, ValueType.INT64):
+    if vt == ValueType.QWORD:
         return reader.read_u64(addr)
-    if vt == ValueType.POINTER:
-        return reader.read_ptr64(addr)
-    if vt == ValueType.BYTE:
-        return reader.read_u8(addr)
+    if vt == ValueType.INT64:
+        if hasattr(reader, 'read_i64'):
+            return reader.read_i64(addr)
+        return ctypes.c_int64(reader.read_u64(addr)).value
     if vt == ValueType.WORD:
         return reader.read_u16(addr)
-    raise ResolveError(f'Unsupported value type {vt}')  # [I]
+    if vt == ValueType.BYTE:
+        return reader.read_u8(addr)
+    if vt == ValueType.POINTER:
+        return reader.read_ptr64(addr)
+    return None
