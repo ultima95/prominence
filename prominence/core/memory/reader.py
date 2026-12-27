@@ -8,10 +8,20 @@ import ctypes
 import ctypes.wintypes
 import logging
 import struct
+import sys
 import threading
 from typing import Optional
 
 _log = logging.getLogger(__name__)
+
+if sys.platform != 'win32':
+    raise ImportError("MemoryReader requires Windows")
+
+_kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+_ntdll    = ctypes.WinDLL('ntdll',    use_last_error=True)
+
+PROCESS_VM_READ           = 0x0010
+PROCESS_QUERY_INFORMATION = 0x0400
 
 # Win32 memory state constants [C]
 MEM_COMMIT  = 0x1000
@@ -50,9 +60,34 @@ class MemoryReader:  # [C] class implied by usage throughout codebase
         self._lock = threading.Lock()  # [C] Lock confirmed from string pool
         self._wow64: Optional[bool] = None  # [I]
 
+        access = PROCESS_VM_READ | PROCESS_QUERY_INFORMATION
+        handle = _kernel32.OpenProcess(access, False, pid)
+        if not handle:
+            raise OpenProcessError(
+                f"OpenProcess(pid={pid}) failed: error {ctypes.get_last_error()}"
+            )
+        self._handle = handle
+
+        wow64 = ctypes.wintypes.BOOL(False)
+        _kernel32.IsWow64Process(handle, ctypes.byref(wow64))
+        self._wow64 = bool(wow64)
+
     def read_bytes(self, address: int, size: int) -> bytes:  # [C]
-        # [I] uses NtReadVirtualMemory via ctypes
-        raise NotImplementedError  # [I]
+        buf = (ctypes.c_byte * size)()
+        read = ctypes.c_size_t(0)
+        status = _ntdll.NtReadVirtualMemory(
+            self._handle,
+            ctypes.c_void_p(address),
+            buf,
+            ctypes.c_size_t(size),
+            ctypes.byref(read),
+        )
+        if status != 0:
+            raise MemoryReadError(
+                f"NtReadVirtualMemory(addr=0x{address:x}, size={size}) "
+                f"NTSTATUS=0x{status & 0xFFFFFFFF:08X}"
+            )
+        return bytes(buf[:read.value])
 
     def read_f32(self, address: int) -> float:    # [C]
         return struct.unpack('<f', self.read_bytes(address, 4))[0]
@@ -81,8 +116,22 @@ class MemoryReader:  # [C] class implied by usage throughout codebase
     def read_ptr64(self, address: int) -> int:    # [C]
         return self.read_u64(address)
 
+    def read_ascii_z(self, address: int, max_len: int = 256) -> str:
+        data = self.read_bytes(address, max_len)
+        null_pos = data.find(b'\x00')
+        if null_pos >= 0:
+            data = data[:null_pos]
+        return data.decode('ascii', errors='replace')
+
     def AK(self, *args, **kwargs):  # line 60 [C] internal method; exact signature [I]
-        raise NotImplementedError  # [I]
+        # used for region scanning
+        raise NotImplementedError("AK: not yet implemented")
 
     def AL(self, *args, **kwargs):  # line 108 [C] internal method; exact signature [I]
-        raise NotImplementedError  # [I]
+        # used for region scanning
+        raise NotImplementedError("AL: not yet implemented")
+
+    def close(self) -> None:
+        if self._handle:
+            _kernel32.CloseHandle(self._handle)
+            self._handle = None
