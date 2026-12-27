@@ -3,36 +3,37 @@
 # Confidence: [C] all class/function names confirmed
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import dataclass
 
 
 @dataclass
 class WriteOp:  # line 21 [C]
     # A pending memory write operation for engine speed [I]
-    address: int = 0      # [I]
-    value: float = 0.0    # [I]
-    purpose: str = ''     # [I]
+    address: int                # [I]
+    value: float                # [I]
+    write_type: str = 'f64'     # [I] 'f32', 'f64' or 'i32'
 
 
 @dataclass
 class SpeedCfg:  # line 27 [C]
     # Engine speed configuration [I]
-    min_speed: float = 0.0   # [I]
-    max_speed: float = 0.0   # [I]
-    boost_speed: float = 0.0 # [I]
+    base_offset: int            # [I]
+    boost_offset: int = 0       # [I]
+    ground_offset: int = 0      # [I]
 
 
 @dataclass
 class EngineSpeed:  # line 52 [C]
     # Engine speed state [I]
-    _writes: list[WriteOp] = field(default_factory=list)  # [I]
+    base: float                 # [I]
+    boost: float = 0.0          # [I]
+    ground: float = 0.0         # [I]
 
     def stats(self) -> dict:         # line 37 [C]
-        return {}  # [I]
+        return {'base': self.base, 'boost': self.boost, 'ground': self.ground}
 
     def complete(self) -> bool:      # line 43 [C]
-        return False  # [I]
+        return self.base > 0
 
     def has_effective(self) -> bool: # line 46 [C]
-        return False  # [I]
+        return self.base > 0 or self.boost > 0

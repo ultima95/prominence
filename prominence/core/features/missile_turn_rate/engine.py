@@ -65,21 +65,21 @@ class MissileTurnRateEngine:  # line 19
             self._steer(session, proj)
             writes_this_tick += 1
 
-    def _steer(self, session, proj) -> None:  # line 99
-        if self._write is None:
+    def _steer(self, session, proj) -> None:
+        """Write the effective turn rate bonus to the projectile's turn_rate_site."""
+        bonus = min(self._effective_bonus(), MAX_BONUS_DEG)
+        if abs(bonus - getattr(self, '_last_total', 0.0)) < _EPSILON_DEG:
             return
-        effective = self._effective_bonus()
-        if abs(effective) < _EPSILON_DEG:
+        # address resolution via session resolver
+        addr = getattr(proj, 'turn_rate_site', None)
+        if addr is None:
             return
-        total = self._base_rate() + effective
-        if total > MAX_BONUS_DEG:
-            total = MAX_BONUS_DEG
-        self._last_total = total
-        self._steered += 1.0
-        # write to turn_rate_site address [I]
-        turn_rate_site = self._get_turn_rate_site(proj)
-        if turn_rate_site is not None:
-            self._write.write_f32(turn_rate_site, total)
+        try:
+            self._write.write_f32(addr, bonus)
+            self._last_total = bonus
+            self._steered = True
+        except Exception as exc:
+            _log.warning("missile_turn_rate: write failed: %s", exc)
 
     def _get_projectiles(self, session) -> list:  # [I]
         return []
@@ -91,7 +91,7 @@ class MissileTurnRateEngine:  # line 19
         return 0.0  # [I] read from projectile reader
 
     def _asked_bonus(self) -> float:  # line 139
-        return MIN_BONUS_DEG  # [I] from config
+        return getattr(self, '_bonus_deg', MIN_BONUS_DEG)  # [I] from config
 
     def _cap(self) -> float:  # line 148
         return MAX_BONUS_DEG
@@ -99,4 +99,4 @@ class MissileTurnRateEngine:  # line 19
     def _effective_bonus(self) -> float:  # line 156
         asked = self._asked_bonus()
         cap = self._cap()
-        return min(max(asked, MIN_BONUS_DEG), cap)
+        return max(MIN_BONUS_DEG, min(asked, cap))
