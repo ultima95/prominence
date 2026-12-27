@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import logging
 
+from prominence.auth_local import get_local_session
+
 _log = logging.getLogger(__name__)
 
 # State strings [C]
@@ -21,5 +23,4 @@ class RefreshWorker:  # line 9 [C]
         self._state: str | None = None  # [I]
 
     def run(self) -> None:  # line 23 [C]
-        # Main refresh loop — polls http_auth_client, updates session [I]
-        ...  # [I]
+        self.session = get_local_session()
