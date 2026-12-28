@@ -52,14 +52,13 @@ def close_write_handle(handle: int) -> None:  # line 49 [C]
 
 
 def _A2(handle: int, address: int, data: bytes) -> None:  # line 55 [C]
-    # Internal WriteProcessMemory wrapper.
     size = len(data)
+    buf = (ctypes.c_ubyte * size)(*data)              # [C] c_ubyte confirmed from constant blob
     written = ctypes.c_size_t(0)
-    buf = ctypes.create_string_buffer(data, size)
     ok = _kernel32.WriteProcessMemory(
         handle,
         ctypes.c_void_p(address),
-        buf,
+        ctypes.cast(buf, ctypes.c_void_p),            # [C] cast+c_void_p confirmed
         size,
         ctypes.byref(written),
     )

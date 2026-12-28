@@ -18,14 +18,16 @@ from prominence.core.process.session_manager import SessionManager
 _kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
 
 class _MEMORY_BASIC_INFORMATION(ctypes.Structure):
-    _fields_ = [
+    _fields_ = [                                      # [C] __alignment1/__alignment2 confirmed from reader constant blob
         ('BaseAddress',       ctypes.c_void_p),
         ('AllocationBase',    ctypes.c_void_p),
         ('AllocationProtect', ctypes.wintypes.DWORD),
+        ('__alignment1',      ctypes.c_long),         # [C] PartitionId / alignment padding
         ('RegionSize',        ctypes.c_size_t),
         ('State',             ctypes.wintypes.DWORD),
         ('Protect',           ctypes.wintypes.DWORD),
         ('Type',              ctypes.wintypes.DWORD),
+        ('__alignment2',      ctypes.c_long),         # [C] trailing alignment to 48 bytes
     ]
 
 _MEM_COMMIT  = 0x1000
