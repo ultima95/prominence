@@ -141,15 +141,34 @@ class DebugWindow(QDialog):
 
         # Manual game_main row
         gm_row = QHBoxLayout()
-        gm_row.addWidget(QLabel("Or set game_main manually (hex):"))
+        gm_row.addWidget(QLabel("game_main (hex):"))
         self._gm_input = __import__('PySide6.QtWidgets', fromlist=['QLineEdit']).QLineEdit()
-        self._gm_input.setPlaceholderText("e.g. 0x1A2B3C4D")
+        self._gm_input.setPlaceholderText("0x...")
         gm_row.addWidget(self._gm_input)
         gm_set_btn = QPushButton("Apply")
         gm_set_btn.clicked.connect(self._apply_game_main)
         gm_row.addWidget(gm_set_btn)
         gm_row.addStretch()
         root.addLayout(gm_row)
+
+        # Direct cam_slot + FOV write row
+        cs_row = QHBoxLayout()
+        cs_row.addWidget(QLabel("cam_slot (hex):"))
+        self._cs_input = __import__('PySide6.QtWidgets', fromlist=['QLineEdit']).QLineEdit()
+        self._cs_input.setPlaceholderText("0x... (from Cheat Engine: fov_addr - 80)")
+        cs_row.addWidget(self._cs_input)
+        self._fov_write_spin = QDoubleSpinBox()
+        self._fov_write_spin.setRange(10.0, 180.0)
+        self._fov_write_spin.setValue(65.0)
+        self._fov_write_spin.setDecimals(1)
+        cs_row.addWidget(self._fov_write_spin)
+        fov_write_btn = QPushButton("Write FOV")
+        fov_write_btn.clicked.connect(self._write_fov_direct)
+        cs_row.addWidget(fov_write_btn)
+        fov_read_btn = QPushButton("Read FOV")
+        fov_read_btn.clicked.connect(self._read_fov_direct)
+        cs_row.addWidget(fov_read_btn)
+        root.addLayout(cs_row)
 
         # Log view
         self._log_view = QPlainTextEdit()
@@ -180,6 +199,62 @@ class DebugWindow(QDialog):
         bases = getattr(s, '_bases', {})
         bases_str = '  '.join(f"{k}=0x{v:X}" for k, v in bases.items()) if bases else "(empty)"
         self._bases_label.setText(f"Bases: {bases_str}")
+
+    def _parse_hex(self, txt: str) -> Optional[int]:
+        txt = txt.strip()
+        try:
+            return int(txt, 16) if txt.lower().startswith('0x') else int(txt, 16)
+        except ValueError:
+            return None
+
+    def _write_fov_direct(self):
+        s = self._sm.session
+        if s is None:
+            self._append_log("ERROR: not attached")
+            return
+        cam_slot = self._parse_hex(self._cs_input.text())
+        if cam_slot is None:
+            self._append_log("ERROR: invalid cam_slot hex")
+            return
+        from prominence.core.memory import camera_reader
+        from prominence.core.services.builders import build_camera_projection_write_service, build_pov_write_service
+        cfg = camera_reader.cfg(s.profile_key)
+        fov_val = self._fov_write_spin.value()
+        try:
+            ws = build_camera_projection_write_service(s) or build_pov_write_service(s)
+            if ws is None:
+                # fallback: write directly via reader handle through q_a
+                from prominence.core.memory import q_a
+                handle = q_a.open_process_write(s.profile_key, s.pid, 'agear_projection')
+                q_a.write_f32(handle, cam_slot + cfg.view, fov_val)
+                q_a.close_write_handle(handle)
+            else:
+                ws.write_f32(cam_slot + cfg.view, fov_val)
+            self._append_log(f"Wrote FOV={fov_val}° to cam_slot=0x{cam_slot:X}+{cfg.view} (addr=0x{cam_slot+cfg.view:X})")
+            # Read back to verify
+            read_back = s._reader.read_f32(cam_slot + cfg.view)
+            self._append_log(f"Read back: {read_back:.2f}°  {'✓ OK' if abs(read_back - fov_val) < 0.5 else '✗ MISMATCH'}")
+        except Exception as exc:
+            self._append_log(f"Write FOV ERROR: {exc}")
+
+    def _read_fov_direct(self):
+        s = self._sm.session
+        if s is None:
+            self._append_log("ERROR: not attached")
+            return
+        cam_slot = self._parse_hex(self._cs_input.text())
+        if cam_slot is None:
+            self._append_log("ERROR: invalid cam_slot hex")
+            return
+        from prominence.core.memory import camera_reader
+        cfg = camera_reader.cfg(s.profile_key)
+        try:
+            fov  = s._reader.read_f32(cam_slot + cfg.view)
+            px   = s._reader.read_f32(cam_slot + cfg.proj_x)
+            py   = s._reader.read_f32(cam_slot + cfg.proj_y)
+            self._append_log(f"cam_slot=0x{cam_slot:X}  FOV={fov:.2f}°  proj_x={px:.4f}  proj_y={py:.6f}")
+        except Exception as exc:
+            self._append_log(f"Read FOV ERROR: {exc}")
 
     def _apply_game_main(self):
         s = self._sm.session
