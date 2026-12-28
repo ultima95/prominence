@@ -1,0 +1,34 @@
+{
+  "game": "skyclient",
+  "profile": "skyclient_dx11",
+  "bases": {
+    "game_main": 0,
+    "shuttle": 0
+  },
+  "classes": {},
+  "offsets": {
+    "pov_address": 0,
+    "engine_speed": 0,
+    "engine_turn_rate": 0,
+    "gameinfo": {},
+    "sceneinfo": {}
+  },
+  "patterns": {},
+  "app_sites": [],
+  "ship_sites": [],
+  "inv_sites": [],
+  "ms_sites": [],
+  "skill_prefix": 0,
+  "skill_suffix": 0,
+  "skill_target_offsets": [],
+  "ship_blocks": [],
+  "deltas": {},
+  "hud_full_hide_offset": 0,
+  "hud_shown_offset": 0,
+  "info_interface_from_gamemain": 0,
+  "game_main_from_shuttle": 0,
+  "screen_state_offset": 0,
+  "screen_state_backref_offset": 0,
+  "instr_length": 0,
+  "fast_travel_spots_json": []
+}
