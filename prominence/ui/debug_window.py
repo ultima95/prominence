@@ -170,6 +170,26 @@ class DebugWindow(QDialog):
         diff_row.addStretch()
         root.addLayout(diff_row)
 
+        # Find game_main from cam_slot via exe static data scan
+        gm_derive_row = QHBoxLayout()
+        gm_derive_row.addWidget(QLabel("cam_slot_from_gm:"))
+        self._gm_offset_spin = QDoubleSpinBox()
+        self._gm_offset_spin.setRange(-10000, 10000)
+        self._gm_offset_spin.setValue(-240)  # skyclient_dx11 default
+        self._gm_offset_spin.setDecimals(0)
+        self._gm_offset_spin.setMaximumWidth(70)
+        gm_derive_row.addWidget(self._gm_offset_spin)
+        derive_btn = QPushButton("Find game_main from cam_slot → exe scan")
+        derive_btn.setToolTip(
+            "Scans exe static data (0x140000000+) for 8-byte pointer = cam_slot.\n"
+            "game_main = ptr_addr - cam_slot_from_gm\n"
+            "Works because ASLR is disabled (exe always at 0x140000000)."
+        )
+        derive_btn.clicked.connect(self._find_game_main_from_exe)
+        gm_derive_row.addWidget(derive_btn)
+        gm_derive_row.addStretch()
+        root.addLayout(gm_derive_row)
+
         # Manual game_main row
         gm_row = QHBoxLayout()
         gm_row.addWidget(QLabel("game_main (hex):"))
@@ -426,6 +446,101 @@ class DebugWindow(QDialog):
             self._signals.log.emit(f"Diff scan ERROR: {exc}")
         finally:
             self._scanning = False
+
+    def _find_game_main_from_exe(self):
+        if self._scanning:
+            self._append_log("Scan already running..."); return
+        s = self._sm.session
+        if s is None:
+            self._append_log("ERROR: not attached"); return
+        cam_slot = self._parse_hex(self._cs_input.text())
+        if cam_slot is None:
+            self._append_log("ERROR: enter cam_slot first (from diff scan results)"); return
+        offset = int(self._gm_offset_spin.value())
+        self._scanning = True
+        self._append_log(
+            f"Scanning exe static data (0x140000000+) for ptr=0x{cam_slot:X} ..."
+        )
+        threading.Thread(
+            target=self._find_gm_thread, args=(s, cam_slot, offset), daemon=True
+        ).start()
+
+    def _find_gm_thread(self, s, cam_slot: int, cam_slot_from_gm: int):
+        """Scan exe image at 0x140000000 for 8-byte pointer = cam_slot → derive game_main."""
+        import math
+        try:
+            handle = s._reader._handle
+            ntdll = ctypes.WinDLL('ntdll')
+            packed_ptr = struct.pack('<Q', cam_slot)
+            exe_base = 0x140000000
+            # Scan up to 256 MB from exe base (covers most exe sizes)
+            scan_limit = exe_base + 0x10000000
+
+            addr = exe_base
+            mbi = _MEMORY_BASIC_INFORMATION()
+            found = []
+            while addr < scan_limit and len(found) < 20:
+                ret = _kernel32.VirtualQueryEx(
+                    ctypes.c_void_p(handle), ctypes.c_void_p(addr),
+                    ctypes.byref(mbi), ctypes.sizeof(mbi))
+                if ret == 0:
+                    break
+                base = mbi.BaseAddress or 0
+                size = mbi.RegionSize or 0
+                protect = mbi.Protect & 0xFF
+                # Scan committed readable pages in exe range
+                if (mbi.State == 0x1000 and protect in _PAGE_READABLE
+                        and base >= exe_base and base < scan_limit and size > 0):
+                    try:
+                        buf = (ctypes.c_ubyte * size)()
+                        rsz = ctypes.c_size_t(0)
+                        ntdll.NtReadVirtualMemory(
+                            ctypes.c_void_p(handle), ctypes.c_void_p(base),
+                            buf, ctypes.c_size_t(size), ctypes.byref(rsz))
+                        data = bytes(bytearray(buf[:rsz.value]))
+                        i = 0
+                        while i <= len(data) - 8:
+                            idx = data.find(packed_ptr, i)
+                            if idx == -1:
+                                break
+                            ptr_addr = base + idx
+                            # game_main = ptr_addr - cam_slot_from_gm
+                            game_main = ptr_addr - cam_slot_from_gm
+                            self._log_t(
+                                f"  ptr@0x{ptr_addr:X} (exe+0x{ptr_addr-exe_base:X})  "
+                                f"→ game_main=0x{game_main:X}"
+                            )
+                            found.append(game_main)
+                            i = idx + 8
+                    except Exception:
+                        pass
+                next_addr = base + size
+                if next_addr <= addr:
+                    break
+                addr = next_addr
+
+            if found:
+                self._log_t(
+                    f"Found {len(found)} game_main candidate(s). "
+                    f"Paste the most plausible into the game_main field + Apply, "
+                    f"then click 'Test POV resolve'."
+                )
+                # Store first candidate into session bases automatically
+                s._bases['game_main'] = found[0]
+                self._log_t(
+                    f"Auto-applied game_main=0x{found[0]:X} to session._bases. "
+                    f"Click 'Test POV resolve' now."
+                )
+            else:
+                self._log_t(
+                    "No pointer to cam_slot found in exe static data. "
+                    "Try a different cam_slot candidate, or the pointer is in a DLL."
+                )
+        except Exception as exc:
+            self._log_t(f"EXCEPTION: {exc}")
+        finally:
+            self._scanning = False
+            self._log_t("--- exe scan complete ---")
 
     def _apply_game_main(self):
         s = self._sm.session
