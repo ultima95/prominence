@@ -24,9 +24,9 @@ jobs:
           python -m nuitka `
             --onefile `
             --windows-console-mode=disable `
+            --enable-plugin=pyside6 `
             --include-package=prominence `
             --include-package=prominence_shared `
-            --include-data-files=prominence/core/memory/_aob_native.pyd=prominence/core/memory/_aob_native.pyd `
             --output-filename=prominence-standalone.exe `
             --assume-yes-for-downloads `
             run.py
