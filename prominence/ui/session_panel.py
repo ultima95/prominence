@@ -23,20 +23,20 @@ from prominence.game_pack_local import available_packs, load_game_pack
 _log = logging.getLogger(__name__)
 
 def _find_game_packs_dir() -> Path:
-    # Compiled (Nuitka onefile / PyInstaller): look next to the executable
-    # Source: look in project root/data/game_packs
-    exe_dir = Path(sys.executable).parent
+    # sys.argv[0] = original .exe path in Nuitka onefile (most reliable)
+    # sys.executable may point to temp extraction dir in Nuitka onefile
     candidates = [
-        exe_dir / 'game_packs',                                       # next to .exe
-        exe_dir / 'data' / 'game_packs',                              # next to python.exe
+        Path(sys.argv[0]).resolve().parent / 'game_packs',            # next to onefile .exe
+        Path(sys.executable).parent / 'game_packs',                   # sys.executable fallback
+        Path(sys.executable).parent / 'data' / 'game_packs',          # source/dev
         Path(__file__).resolve().parents[2] / 'data' / 'game_packs',  # source fallback
     ]
     for c in candidates:
         if c.exists():
+            _log.debug('game_packs dir: %s', c)
             return c
-    return candidates[0]  # default: next to .exe (user creates it)
-
-_DATA_DIR = _find_game_packs_dir()
+    _log.warning('game_packs dir not found; searched: %s', [str(c) for c in candidates])
+    return candidates[0]
 
 
 class SessionPanel(QWidget):
@@ -76,11 +76,12 @@ class SessionPanel(QWidget):
 
     def _refresh_packs(self):
         self._pack_combo.clear()
-        packs = available_packs(_DATA_DIR)
+        data_dir = _find_game_packs_dir()
+        packs = available_packs(data_dir)
         for name, path in packs.items():
             self._pack_combo.addItem(name, userData=path)
         if not packs:
-            self._pack_combo.addItem("(no packs found)", userData=None)
+            self._pack_combo.addItem(f"(no packs in {data_dir})", userData=None)
 
     def _on_btn(self):
         if self._sm.is_attached:
