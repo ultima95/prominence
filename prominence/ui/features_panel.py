@@ -21,6 +21,7 @@ from prominence.core.features.pet_reattack.engine import PetReattackEngine
 from prominence.core.features.skill_cooldown.engine import SkillCooldownEngine
 from prominence.core.process.session_manager import SessionManager
 from prominence.core.services.builders import (
+    build_camera_projection_write_service,
     build_engine_speed_write_service,
     build_engine_turn_rate_write_service,
     build_missile_turn_rate_write_service,
@@ -177,11 +178,17 @@ class FeaturesPanel(QWidget):
     def _session(self):
         return self._sm.session
 
+    def _pov_write_service(self, session):
+        # skyclient_dx11/dreamace use agear_projection; skyclient uses agear_pov
+        if getattr(session, 'profile_key', '') in ('skyclient_dx11', 'dreamace'):
+            return build_camera_projection_write_service(session)
+        return build_pov_write_service(session)
+
     def _on_pov_toggle(self, checked: bool):
         session = self._session()
         if session is None:
             return
-        ws = build_pov_write_service(session)
+        ws = self._pov_write_service(session)
         if ws is None:
             return
         if checked:
@@ -196,7 +203,7 @@ class FeaturesPanel(QWidget):
         session = self._session()
         if session is None:
             return
-        ws = build_pov_write_service(session)
+        ws = self._pov_write_service(session)
         if ws:
             self._pov_feature.set_fov(session, ws, val)
 
