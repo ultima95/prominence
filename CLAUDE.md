@@ -127,10 +127,21 @@ Mock file `data/game_packs/skyclient_dx11_5.2.6.46.json` has zero offsets → `g
 | `address-resolver.md` | CheatEntry/AddressExpr/resolver, q_m always-False note |
 | `security-model.md` | XOR key, SIGNER_SHA256, auth bypass, log encryption |
 | `windows-testing-guide.md` | Setup, GamePack capture, test checklist, troubleshooting |
+| `re-annotation-conventions.md` | `[C]`/`[I]` format, header format, finding RE sources |
+| `adding-features.md` | Step-by-step: engine → builder → q_b → UI wiring |
 
-## Working conventions
+## Conventions
 
-- Target: SkyClient DX11 (`profile_key='skyclient_dx11'`, `SkyClient.exe`)
-- DreamAce driver path out of scope; no `.sys` binary in repo
-- Commit format: `type(scope): description` (feat/fix/merge)
-- Vitest: not applicable (Python project)
+**Commits:** `type(scope): description` — types: `feat`, `fix`, `docs`, `ci`, `merge`
+
+**RE annotation:** every file from binary decompile needs `# module:`, `# RE source:`, `# Confidence:` header. Mark every symbol `[C]` or `[I]` inline. Never silently change a `[C]` value. See `.claude/re-annotation-conventions.md`.
+
+**Code style:**
+- `_log = logging.getLogger(__name__)` per module
+- Type hints on all public methods
+- `except Exception as exc:` — never bare `except:`
+- No comments unless WHY is non-obvious
+
+**New feature:** engine → builder → q_b purpose (if new) → features_panel wiring. See `.claude/adding-features.md`.
+
+**Target:** SkyClient DX11 (`profile_key='skyclient_dx11'`, `SkyClient.exe`). DreamAce out of scope. Phase 4 deferred.
