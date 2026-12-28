@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import logging
+from typing import Optional
+
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import (
+    QDialog, QHBoxLayout, QLabel, QPlainTextEdit,
+    QPushButton, QVBoxLayout, QWidget,
+)
+
+from prominence.core.process.session_manager import SessionManager
+
+_log = logging.getLogger(__name__)
+
+
+class _LogHandler(logging.Handler):
+    def __init__(self, callback):
+        super().__init__()
+        self._cb = callback
+
+    def emit(self, record):
+        try:
+            self._cb(self.format(record))
+        except Exception:
+            pass
+
+
+class DebugWindow(QDialog):
+    def __init__(self, session_manager: SessionManager, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Debug")
+        self.resize(600, 500)
+        self._sm = session_manager
+        self._build_ui()
+        self._install_log_handler()
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._refresh_session)
+        self._timer.start(500)
+
+    def _build_ui(self):
+        root = QVBoxLayout(self)
+
+        # Session info
+        self._session_label = QLabel("Session: not attached")
+        self._session_label.setWordWrap(True)
+        root.addWidget(self._session_label)
+
+        # Bases info
+        self._bases_label = QLabel("Bases: —")
+        self._bases_label.setWordWrap(True)
+        root.addWidget(self._bases_label)
+
+        # POV test button
+        btn_row = QHBoxLayout()
+        self._test_pov_btn = QPushButton("Test POV resolve")
+        self._test_pov_btn.clicked.connect(self._test_pov)
+        btn_row.addWidget(self._test_pov_btn)
+        clear_btn = QPushButton("Clear log")
+        clear_btn.clicked.connect(lambda: self._log_view.clear())
+        btn_row.addWidget(clear_btn)
+        btn_row.addStretch()
+        root.addLayout(btn_row)
+
+        # Log view
+        self._log_view = QPlainTextEdit()
+        self._log_view.setReadOnly(True)
+        self._log_view.setMaximumBlockCount(500)
+        root.addWidget(self._log_view)
+
+    def _install_log_handler(self):
+        handler = _LogHandler(self._append_log)
+        handler.setFormatter(logging.Formatter('%(levelname)s %(name)s: %(message)s'))
+        handler.setLevel(logging.DEBUG)
+        logging.getLogger('prominence').addHandler(handler)
+
+    def _append_log(self, text: str):
+        self._log_view.appendPlainText(text)
+
+    def _refresh_session(self):
+        s = self._sm.session
+        if s is None:
+            self._session_label.setText("Session: not attached")
+            self._bases_label.setText("Bases: —")
+            return
+        self._session_label.setText(
+            f"Session: pid={s.pid}  profile={s.profile_key}  "
+            f"reader={'OK' if s._reader else 'None'}  "
+            f"game_pack={'OK' if s._game_pack else 'None'}"
+        )
+        bases = getattr(s, '_bases', {})
+        bases_str = '  '.join(f"{k}=0x{v:X}" for k, v in bases.items()) if bases else "(empty)"
+        self._bases_label.setText(f"Bases: {bases_str}")
+
+    def _test_pov(self):
+        s = self._sm.session
+        if s is None:
+            self._append_log("ERROR: not attached")
+            return
+        try:
+            from prominence.core.memory import camera_reader
+            cfg = camera_reader.cfg(s.profile_key)
+            self._append_log(f"camera cfg: cam_slot_from_gm={cfg.cam_slot_from_gm} view={cfg.view} proj_x={cfg.proj_x} proj_y={cfg.proj_y}")
+            game_main = s._bases.get('game_main', 0)
+            self._append_log(f"game_main base: 0x{game_main:X}")
+            if not game_main:
+                self._append_log("ERROR: game_main=0 — AOB scan found nothing (GamePack patterns empty)")
+                return
+            cam_slot_ptr_addr = game_main + cfg.cam_slot_from_gm
+            self._append_log(f"cam_slot_ptr_addr: 0x{cam_slot_ptr_addr:X}")
+            cam_slot = s._reader.read_ptr64(cam_slot_ptr_addr)
+            self._append_log(f"cam_slot: 0x{cam_slot:X}")
+            if not cam_slot:
+                self._append_log("ERROR: cam_slot=0 — pointer chain broken")
+                return
+            fov_addr = cam_slot + cfg.view
+            self._append_log(f"FOV address: 0x{fov_addr:X}")
+            fov_val = s._reader.read_f32(fov_addr)
+            self._append_log(f"Current FOV value: {fov_val:.4f}")
+            proj_x = s._reader.read_f32(cam_slot + cfg.proj_x)
+            proj_y = s._reader.read_f32(cam_slot + cfg.proj_y)
+            self._append_log(f"proj_x: {proj_x:.6f}  proj_y: {proj_y:.6f}")
+        except Exception as exc:
+            self._append_log(f"EXCEPTION: {exc}")

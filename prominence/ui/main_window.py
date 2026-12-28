@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from prominence.ui.debug_window import DebugWindow
 from prominence.ui.features_panel import FeaturesPanel
 from prominence.ui.game_pack_editor import GamePackEditor
 from prominence.ui.session_panel import SessionPanel
@@ -49,10 +50,16 @@ class MainWindow(QMainWindow):
         edit_menu = bar.addMenu("Edit")
         gpe_act = edit_menu.addAction("GamePack Editor…")
         gpe_act.triggered.connect(self._open_gamepack_editor)
+        dbg_act = edit_menu.addAction("Debug Window…")
+        dbg_act.triggered.connect(self._open_debug)
 
         help_menu = bar.addMenu("Help")
         about_act = help_menu.addAction("About")
         about_act.triggered.connect(self._show_about)
+
+    def _open_debug(self):
+        dlg = DebugWindow(self._session_panel.session_manager, self)
+        dlg.show()
 
     def _open_gamepack_editor(self):
         dlg = GamePackEditor(self)
