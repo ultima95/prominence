@@ -136,6 +136,9 @@ class DebugWindow(QDialog):
         self._scan_btn = QPushButton("Scan proj_x → game_main")
         self._scan_btn.clicked.connect(self._scan_for_game_main)
         scan_row.addWidget(self._scan_btn)
+        collapsed_btn = QPushButton("Scan COLLAPSED_PROJ_Y")
+        collapsed_btn.clicked.connect(self._scan_collapsed)
+        scan_row.addWidget(collapsed_btn)
         scan_row.addStretch()
         root.addLayout(scan_row)
 
@@ -268,6 +271,98 @@ class DebugWindow(QDialog):
             self._append_log(f"game_main set to 0x{val:X} — click 'Test POV resolve' to verify")
         except ValueError:
             self._append_log(f"ERROR: invalid hex value '{txt}'")
+
+    def _scan_collapsed(self):
+        if self._scanning:
+            self._append_log("Scan already running..."); return
+        s = self._sm.session
+        if s is None:
+            self._append_log("ERROR: not attached"); return
+        self._scanning = True
+        self._append_log("Scanning for COLLAPSED_PROJ_Y = -4.371139e-08 ...")
+        from prominence.core.memory import camera_reader
+        cfg = camera_reader.cfg(s.profile_key)
+        t = threading.Thread(target=self._scan_collapsed_thread, args=(s, cfg), daemon=True)
+        t.start()
+
+    def _scan_collapsed_thread(self, s, cfg):
+        import math, struct as st
+        try:
+            target = -4.371139e-08
+            packed = st.pack('<f', target)
+            handle = s._reader._handle
+            ntdll = ctypes.WinDLL('ntdll')
+            addr = 0
+            mbi = _MEMORY_BASIC_INFORMATION()
+            hits = []
+            while len(hits) < 20:
+                ret = _kernel32.VirtualQueryEx(ctypes.c_void_p(handle), ctypes.c_void_p(addr),
+                                               ctypes.byref(mbi), ctypes.sizeof(mbi))
+                if ret == 0: break
+                protect = mbi.Protect & 0xFF
+                if mbi.State == _MEM_COMMIT and protect in _PAGE_READABLE and mbi.RegionSize > 0:
+                    try:
+                        buf = (ctypes.c_char * mbi.RegionSize)()
+                        rsz = ctypes.c_size_t(0)
+                        ntdll.NtReadVirtualMemory(ctypes.c_void_p(handle), ctypes.c_void_p(mbi.BaseAddress),
+                                                  buf, ctypes.c_size_t(mbi.RegionSize), ctypes.byref(rsz))
+                        data = bytes(buf[:rsz.value])
+                        i = 0
+                        while i <= len(data) - 4:
+                            idx = data.find(packed, i)
+                            if idx == -1: break
+                            py_addr = (mbi.BaseAddress or 0) + idx
+                            cam_slot = py_addr - cfg.proj_y
+                            if cam_slot > 0x10000:
+                                try:
+                                    fov = s._reader.read_f32(cam_slot + cfg.view)
+                                    px  = s._reader.read_f32(cam_slot + cfg.proj_x)
+                                    if 10.0 < fov < 180.0:
+                                        self._log_t(f"  FOUND cam_slot=0x{cam_slot:X}  fov={fov:.1f}°  proj_x={px:.4f}  proj_y@0x{py_addr:X}")
+                                        hits.append(cam_slot)
+                                        game_main = None
+                                        # try to derive game_main by scanning for ptr to cam_slot
+                                        packed_ptr = st.pack('<Q', cam_slot)
+                                        a2, m2 = 0, _MEMORY_BASIC_INFORMATION()
+                                        while True:
+                                            r2 = _kernel32.VirtualQueryEx(ctypes.c_void_p(handle), ctypes.c_void_p(a2),
+                                                                           ctypes.byref(m2), ctypes.sizeof(m2))
+                                            if r2 == 0: break
+                                            p2 = m2.Protect & 0xFF
+                                            if m2.State == _MEM_COMMIT and p2 in _PAGE_READABLE and m2.RegionSize > 0:
+                                                try:
+                                                    b2 = (ctypes.c_char * m2.RegionSize)()
+                                                    r2s = ctypes.c_size_t(0)
+                                                    ntdll.NtReadVirtualMemory(ctypes.c_void_p(handle), ctypes.c_void_p(m2.BaseAddress),
+                                                                              b2, ctypes.c_size_t(m2.RegionSize), ctypes.byref(r2s))
+                                                    d2 = bytes(b2[:r2s.value])
+                                                    j = 0
+                                                    while j <= len(d2) - 8:
+                                                        k = d2.find(packed_ptr, j)
+                                                        if k == -1: break
+                                                        ptr_addr = (m2.BaseAddress or 0) + k
+                                                        gm = ptr_addr - cfg.cam_slot_from_gm
+                                                        self._log_t(f"  *** game_main=0x{gm:X} *** (ptr@0x{ptr_addr:X})")
+                                                        self._log_t(f"  → paste 0x{gm:X} into game_main field + Apply")
+                                                        j = k + 8
+                                                except Exception: pass
+                                            na = (m2.BaseAddress or 0) + (m2.RegionSize or 1)
+                                            if na <= a2: break
+                                            a2 = na
+                                except Exception: pass
+                            i = idx + 4
+                    except Exception: pass
+                na = (mbi.BaseAddress or 0) + (mbi.RegionSize or 1)
+                if na <= addr: break
+                addr = na
+            if not hits:
+                self._log_t("No COLLAPSED_PROJ_Y found — original Prominence POV was never activated on this machine")
+                self._log_t("Tip: run original Prominence, enable POV briefly, then re-scan")
+        except Exception as exc:
+            self._log_t(f"EXCEPTION: {exc}")
+        finally:
+            self._scanning = False
+            self._signals.log.emit("--- collapsed scan complete ---")
 
     def _scan_for_game_main(self):
         if self._scanning:
