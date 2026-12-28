@@ -97,6 +97,7 @@ class DebugWindow(QDialog):
         self._signals = _Signals()
         self._signals.log.connect(self._append_log)
         self._scanning = False
+        self._snapshot: dict[int, float] = {}
         self._build_ui()
         self._install_log_handler()
         self._timer = QTimer(self)
@@ -141,6 +142,12 @@ class DebugWindow(QDialog):
         collapsed_btn = QPushButton("Scan COLLAPSED_PROJ_Y")
         collapsed_btn.clicked.connect(self._scan_collapsed)
         scan_row.addWidget(collapsed_btn)
+        snapshot_btn = QPushButton("Snapshot floats")
+        snapshot_btn.clicked.connect(self._snapshot_floats)
+        scan_row.addWidget(snapshot_btn)
+        diff_btn = QPushButton("Diff scan")
+        diff_btn.clicked.connect(self._diff_scan)
+        scan_row.addWidget(diff_btn)
         scan_row.addStretch()
         root.addLayout(scan_row)
 
@@ -173,6 +180,9 @@ class DebugWindow(QDialog):
         fov_read_btn = QPushButton("Read FOV")
         fov_read_btn.clicked.connect(self._read_fov_direct)
         cs_row.addWidget(fov_read_btn)
+        restore_py_btn = QPushButton("Restore proj_y")
+        restore_py_btn.clicked.connect(self._restore_proj_y)
+        cs_row.addWidget(restore_py_btn)
         root.addLayout(cs_row)
 
         # Log view
@@ -260,6 +270,123 @@ class DebugWindow(QDialog):
             self._append_log(f"cam_slot=0x{cam_slot:X}  FOV={fov:.2f}°  proj_x={px:.4f}  proj_y={py:.6f}")
         except Exception as exc:
             self._append_log(f"Read FOV ERROR: {exc}")
+
+    def _restore_proj_y(self):
+        s = self._sm.session
+        if s is None:
+            self._append_log("ERROR: not attached")
+            return
+        cam_slot = self._parse_hex(self._cs_input.text())
+        if cam_slot is None:
+            self._append_log("ERROR: invalid cam_slot hex")
+            return
+        try:
+            from prominence.core.memory import q_a
+            from prominence.core.services.builders import build_camera_projection_write_service, build_pov_write_service
+            ws = build_camera_projection_write_service(s) or build_pov_write_service(s)
+            if ws is None:
+                handle = q_a.open_process_write(s.profile_key, s.pid, 'agear_projection')
+                q_a.write_f32(handle, cam_slot + 244, 1.027)
+                q_a.close_write_handle(handle)
+            else:
+                ws.write_f32(cam_slot + 244, 1.027)
+            self._append_log(f"Restored proj_y=1.027 at addr=0x{cam_slot + 244:X}")
+        except Exception as exc:
+            self._append_log(f"Restore proj_y ERROR: {exc}")
+
+    def _read_memory_floats(self, handle) -> dict[int, float]:
+        import math
+
+        floats = {}
+        ntdll = ctypes.WinDLL('ntdll')
+        addr = 0
+        mbi = _MEMORY_BASIC_INFORMATION()
+        while True:
+            ret = _kernel32.VirtualQueryEx(
+                ctypes.c_void_p(handle), ctypes.c_void_p(addr),
+                ctypes.byref(mbi), ctypes.sizeof(mbi))
+            if ret == 0:
+                break
+            protect = mbi.Protect & 0xFF
+            if mbi.State == _MEM_COMMIT and protect in _PAGE_READABLE and mbi.RegionSize > 0:
+                try:
+                    buf = (ctypes.c_char * mbi.RegionSize)()
+                    read = ctypes.c_size_t(0)
+                    ntdll.NtReadVirtualMemory(
+                        ctypes.c_void_p(handle), ctypes.c_void_p(mbi.BaseAddress),
+                        buf, ctypes.c_size_t(mbi.RegionSize), ctypes.byref(read))
+                    data = bytes(buf[:read.value])
+                    for offset in range(0, len(data) - 3, 4):
+                        value = struct.unpack_from('<f', data, offset)[0]
+                        if math.isfinite(value):
+                            floats[(mbi.BaseAddress or 0) + offset] = value
+                except Exception:
+                    pass
+            next_addr = (mbi.BaseAddress or 0) + (mbi.RegionSize or 1)
+            if next_addr <= addr:
+                break
+            addr = next_addr
+        return floats
+
+    def _snapshot_floats(self):
+        if self._scanning:
+            self._signals.log.emit("Scan already running...")
+            return
+        s = self._sm.session
+        if s is None:
+            self._signals.log.emit("ERROR: not attached")
+            return
+        self._scanning = True
+        threading.Thread(
+            target=self._snapshot_thread,
+            args=(s, self._scan_spin.value()),
+            daemon=True,
+        ).start()
+
+    def _snapshot_thread(self, s, fov):
+        try:
+            self._snapshot = self._read_memory_floats(s._reader._handle)
+            self._signals.log.emit(f"Snapshot: {len(self._snapshot)} floats captured at FOV={fov:g}")
+        except Exception as exc:
+            self._signals.log.emit(f"Snapshot ERROR: {exc}")
+        finally:
+            self._scanning = False
+
+    def _diff_scan(self):
+        if self._scanning:
+            self._signals.log.emit("Scan already running...")
+            return
+        if not self._snapshot:
+            self._signals.log.emit("ERROR: take a float snapshot first")
+            return
+        s = self._sm.session
+        if s is None:
+            self._signals.log.emit("ERROR: not attached")
+            return
+        self._scanning = True
+        threading.Thread(target=self._diff_scan_thread, args=(s,), daemon=True).start()
+
+    def _diff_scan_thread(self, s):
+        try:
+            current = self._read_memory_floats(s._reader._handle)
+            for addr, old in self._snapshot.items():
+                new = current.get(addr)
+                if new is None:
+                    continue
+                delta = abs(new - old)
+                if delta > 1.0 and 5 <= old <= 360 and 5 <= new <= 360:
+                    self._signals.log.emit(
+                        f"addr=0x{addr:X}  {old:.2f}→{new:.2f}  cam_slot_candidate=0x{addr - 80:X}"
+                    )
+                if delta > 0.05 and 0.1 <= old <= 10.0 and 0.1 <= new <= 10.0:
+                    self._signals.log.emit(
+                        f"addr=0x{addr:X}  {old:.2f}→{new:.2f}  cam_slot_candidate=0x{addr - 224:X}"
+                    )
+            self._signals.log.emit("→ paste cam_slot into the cam_slot field above")
+        except Exception as exc:
+            self._signals.log.emit(f"Diff scan ERROR: {exc}")
+        finally:
+            self._scanning = False
 
     def _apply_game_main(self):
         s = self._sm.session
