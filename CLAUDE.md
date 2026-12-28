@@ -9,7 +9,7 @@ pip install PySide6
 python run.py
 ```
 
-Requires: CPython 3.14, Windows x64, SkyClient.exe running.
+Requires: CPython 3.14, Windows x64, SkyClient.exe running. See `.claude/windows-testing-guide.md` for full setup + GamePack capture steps.
 
 ## Confidence notation
 
@@ -17,10 +17,11 @@ Code files use `[C]` = confirmed from binary decompile, `[I]` = inferred/stub. N
 
 ## Critical constraints
 
-- `prominence/core/memory/_aob_native.pyd` — Rust/PyO3 binary, **never modify, never import directly at module level on macOS** (Win32 only). The Python layer calls it via `native_twin.py`.
-- `prominence/core/memory/q_a.py` — `ctypes.WinDLL('kernel32')` at module top — Windows only, do not import on macOS.
+- `prominence/core/memory/_aob_native.pyd` — Rust/PyO3 15MB binary. **Never modify.** Calls `ObfuscatedPattern.materialize()` from Python-side GamePack to get AOB bytes, then scans game memory. Finds `game_main` and `shuttle` base addresses.
+- `prominence/core/memory/q_a.py` and `reader.py` — `ctypes.WinDLL('kernel32'/'ntdll')` at module top. Windows only; importing on macOS crashes.
 - `data/game_packs/*.json` — gitignored except the mock. Real files contain game offsets; never commit.
-- All [C] numeric constants in `camera_reader.py`, `pov_projection.py` etc. are from binary decompile — do not change.
+- All `[C]` numeric constants (camera offsets, XOR key, write purposes, SIGNER_SHA256) are from binary decompile — do not change without RE evidence.
+- `driver_reader.py` / `driver_service.py` — out of scope. SkyClient DX11 (`anticheat=False`) does not need the driver. `q_m.running()` always returns False (`_AC_SERVICE_NAMES = ()`).
 
 ## Architecture
 
@@ -29,68 +30,94 @@ run.py                          Entry point → MainWindow.run()
 prominence/
   auth_local.py                 Hardcoded session, all entitlements, no server
   game_pack_local.py            Load GamePack from local JSON (bypass Ed25519)
+  _k.py                         32-byte XOR key [C] — decodes q_b purpose strings
+  _build_mode.py                SIGNER_SHA256 [C], MODE='release'
   core/
-    process/session_manager.py  SessionManager: attach/detach to game process
+    process/session_manager.py  SessionManager.attach/detach; Session dataclass
     memory/
-      reader.py                 MemoryReader: NtReadVirtualMemory
+      reader.py                 MemoryReader: NtReadVirtualMemory (Windows only)
       resolver.py               resolve_address(session, entry) → int | None
       camera_reader.py          _CamCfg per-profile camera offsets [C]
       q_a.py                    Win32WriteProcessMemory primitives [C]
-      q_b.py                    Write policy gate (is_allowed) [C]
-      _aob_native.pyd           Rust AOB scanner — finds game_main base [DO NOT MODIFY]
-    ct/profiles/                p_b=skyclient, p_c=skyclient_dx11, p_d=dreamace
+      q_b.py                    Write policy gate: is_allowed(client, purpose) [C]
+      q_m.py                    Anticheat watcher — always False, service names [I]
+      driver_reader.py          DriverReader stub — IOCTL codes not recovered [I]
+      _aob_native.pyd           Rust AOB scanner [DO NOT MODIFY]
+      native_twin.py            Python wrapper: has/use/use_methods → _aob_native
+    ct/
+      types.py                  ValueType, CheatEntry, AddressExpr [C]
+      profiles/                 p_b=skyclient, p_c=skyclient_dx11, p_d=dreamace
+      builtin_entries.py        CheatEntry factory + address tag constants [C]
     services/
       builders.py               build_X_write_service(session) factories
-      write_service.py          Win32WriteService protocol
+      write_service.py          Win32WriteService (open handle → write → close)
     features/
       auto_farm/
-        pov_feature.py          PovFeature: collapse/restore projection + set_fov [MAIN FEATURE]
-        pov_projection.py       SavedProjection: read/collapse/restore camera proj [C offsets]
-        pov_write.py            Low-level write helper
-      missile_turn_rate/engine.py   MissileTurnRateEngine (tick-based)
+        pov_feature.py          PovFeature — MAIN FEATURE (no GamePack needed)
+        pov_projection.py       SavedProjection: collapse/restore camera proj [C]
+        pov_write.py            Low-level resolve+write helper
+      missile_turn_rate/engine.py   MissileTurnRateEngine (tick-based, 100ms)
       skill_cooldown/engine.py      SkillCooldownEngine (tick-based)
       pet_reattack/engine.py        PetReattackEngine (tick-based)
-      teleport/                     t_a..t_g teleport logic [partial stubs]
+      teleport/t_a..t_g             Teleport logic — t_c bodies stub [I]
   ui/
     main_window.py              QMainWindow, menu bar, wires session↔features
-    session_panel.py            Profile + pack selector, Attach/Detach button
-    features_panel.py           Feature toggles + 100ms tick loop
-    game_pack_editor/editor.py  GamePack JSON editor dialog
+    session_panel.py            Profile + pack selector, Attach/Detach, signals
+    features_panel.py           Feature toggles + 100ms QTimer tick loop
+    game_pack_editor/editor.py  GamePack JSON editor dialog (Browse/Load/Save)
 data/
   game_packs/
-    skyclient_dx11_5.2.6.46.json   MOCK (all zeros) — replace with real capture
+    skyclient_dx11_5.2.6.46.json   MOCK (all zeros) — replace after network capture
 ```
 
-## POV feature (priority)
+## POV feature (priority, no GamePack needed for offsets)
 
-The main feature. Uses hardcoded [C] camera offsets — no GamePack offsets needed for the write chain itself. Only needs `game_main` base address (found by AOB scan via `_aob_native` using GamePack patterns).
-
-Write chain for `skyclient_dx11`:
+Write chain for `skyclient_dx11` (all offsets [C]):
 ```
-session._bases['game_main']          ← AOB scan result (needs real GamePack)
+session._bases['game_main']       ← AOB scan result (needs real GamePack patterns)
   + cam_slot_from_gm (-240)
   → read_ptr64 → cam_slot
-      + proj_x (224) → write f32 (save/restore)
-      + proj_y (244) → write f32 → COLLAPSED_PROJ_Y = -4.371139e-08 (zoom)
-      + view   (80)  → write f32 (FOV degrees, from UI slider)
+      + proj_x (224) → save + restore on disable
+      + proj_y (244) → write COLLAPSED_PROJ_Y = -4.371139e-08  (zoom effect)
+      + view   (80)  → write f32 degrees (FOV slider)
 ```
 
-See `.claude/pov-write-chain.md` for full detail.
+Write purpose: `agear_projection` (not `agear_pov`) for `skyclient_dx11`. See `.claude/pov-write-chain.md`.
+
+## Write policy (q_b) — key facts
+
+`skyclient_dx11` allows: `agear_projection`, `weapon_shots`, `missile_blast`, `missile_turn_rate`, `engine_speed`, `engine_turn_rate`, `skill_cooldown`, `pet_reattack`. NOT `agear_pov`, NOT `teleport`. See `.claude/write-pipeline.md`.
 
 ## GamePack status
 
-`data/game_packs/skyclient_dx11_5.2.6.46.json` has zero offsets. To get real values: intercept HTTPS from original Prominence v3.5.12 to `daat-admin-web.vercel.app/api/v1/game-pack`. Response body is the GamePack JSON (strip `signature` field before saving). See `.claude/gamepack-schema.md`.
+`data/game_packs/skyclient_dx11_5.2.6.46.json` has zero offsets (mock). `game_main` base = 0 → POV write silently fails. Fix: network-capture real GamePack from original Prominence app. See `.claude/windows-testing-guide.md` and `.claude/gamepack-schema.md`.
 
 ## Phase status
 
 - Phase 1 (memory pipeline): ✓ code complete
 - Phase 2 (write path + first features): ✓ code complete
 - Phase 3 (Qt UI): ✓ code complete
-- Gates: not tested — need Windows + game running + real GamePack
+- Phase 4 (new features/porting): deferred
+- Gates: not tested — blocked on real GamePack + Windows test
+
+## Knowledge files (`.claude/`)
+
+| File | Covers |
+|---|---|
+| `pov-write-chain.md` | Camera pointer chain, collapse/restore, code path |
+| `gamepack-schema.md` | JSON schema ([C] vs [I]), hardcoded offsets, loader |
+| `phase-status.md` | Per-phase done/missing, blockers |
+| `write-pipeline.md` | UI→q_a flow, allowed purposes per profile, builder list |
+| `session-attach-flow.md` | Attach sequence, Session fields, MemoryReader API |
+| `feature-engines.md` | Tick engines, teleport status table |
+| `profiles-and-auth.md` | Profile table, auth bypass, write codes, native_twin |
+| `address-resolver.md` | CheatEntry/AddressExpr/resolver, q_m always-False note |
+| `security-model.md` | XOR key, SIGNER_SHA256, auth bypass, log encryption |
+| `windows-testing-guide.md` | Setup, GamePack capture, test checklist, troubleshooting |
 
 ## Working conventions
 
 - Target: SkyClient DX11 (`profile_key='skyclient_dx11'`, `SkyClient.exe`)
-- DreamAce driver path (`driver_reader.py`) is out of scope
-- Phase 4 (new features/porting) deferred
+- DreamAce driver path out of scope; no `.sys` binary in repo
 - Commit format: `type(scope): description` (feat/fix/merge)
+- Vitest: not applicable (Python project)
