@@ -145,11 +145,30 @@ class DebugWindow(QDialog):
         snapshot_btn = QPushButton("Snapshot floats")
         snapshot_btn.clicked.connect(self._snapshot_floats)
         scan_row.addWidget(snapshot_btn)
-        diff_btn = QPushButton("Diff scan")
-        diff_btn.clicked.connect(self._diff_scan)
-        scan_row.addWidget(diff_btn)
         scan_row.addStretch()
         root.addLayout(scan_row)
+
+        # Diff scan row with specific FOV values
+        diff_row = QHBoxLayout()
+        diff_row.addWidget(QLabel("Old FOV:"))
+        self._old_fov_spin = QDoubleSpinBox()
+        self._old_fov_spin.setRange(1.0, 360.0)
+        self._old_fov_spin.setValue(60.0)
+        self._old_fov_spin.setDecimals(0)
+        self._old_fov_spin.setMaximumWidth(70)
+        diff_row.addWidget(self._old_fov_spin)
+        diff_row.addWidget(QLabel("→ New FOV:"))
+        self._new_fov_spin = QDoubleSpinBox()
+        self._new_fov_spin.setRange(1.0, 360.0)
+        self._new_fov_spin.setValue(150.0)
+        self._new_fov_spin.setDecimals(0)
+        self._new_fov_spin.setMaximumWidth(70)
+        diff_row.addWidget(self._new_fov_spin)
+        diff_btn = QPushButton("Diff scan (exact match)")
+        diff_btn.clicked.connect(self._diff_scan)
+        diff_row.addWidget(diff_btn)
+        diff_row.addStretch()
+        root.addLayout(diff_row)
 
         # Manual game_main row
         gm_row = QHBoxLayout()
@@ -363,26 +382,46 @@ class DebugWindow(QDialog):
         if s is None:
             self._signals.log.emit("ERROR: not attached")
             return
+        old_fov = self._old_fov_spin.value()
+        new_fov = self._new_fov_spin.value()
         self._scanning = True
-        threading.Thread(target=self._diff_scan_thread, args=(s,), daemon=True).start()
+        self._signals.log.emit(f"Diff scan: looking for {old_fov:g}→{new_fov:g} ...")
+        threading.Thread(target=self._diff_scan_thread, args=(s, old_fov, new_fov), daemon=True).start()
 
-    def _diff_scan_thread(self, s):
+    def _diff_scan_thread(self, s, old_fov: float, new_fov: float):
+        tol = 5.0  # ±5° tolerance
         try:
             current = self._read_memory_floats(s._reader._handle)
+            hits = []
             for addr, old in self._snapshot.items():
                 new = current.get(addr)
                 if new is None:
                     continue
-                delta = abs(new - old)
-                if delta > 1.0 and 5 <= old <= 360 and 5 <= new <= 360:
+                # Exact FOV match: was ~old_fov, now ~new_fov
+                if abs(old - old_fov) <= tol and abs(new - new_fov) <= tol:
+                    cam_slot = addr - 80
                     self._signals.log.emit(
-                        f"addr=0x{addr:X}  {old:.2f}→{new:.2f}  cam_slot_candidate=0x{addr - 80:X}"
+                        f"FOV HIT  addr=0x{addr:X}  {old:.1f}→{new:.1f}°  "
+                        f"cam_slot=0x{cam_slot:X}"
                     )
-                if delta > 0.05 and 0.1 <= old <= 10.0 and 0.1 <= new <= 10.0:
-                    self._signals.log.emit(
-                        f"addr=0x{addr:X}  {old:.2f}→{new:.2f}  cam_slot_candidate=0x{addr - 224:X}"
-                    )
-            self._signals.log.emit("→ paste cam_slot into the cam_slot field above")
+                    hits.append(('fov', cam_slot))
+                # Projection matrix: was ~proj_x(old_fov), now ~proj_x(new_fov)
+                import math
+                try:
+                    px_old = 1.0 / math.tan(math.radians(old_fov / 2))
+                    px_new = 1.0 / math.tan(math.radians(new_fov / 2))
+                    if abs(old - px_old) <= 0.05 and abs(new - px_new) <= 0.05:
+                        cam_slot = addr - 224
+                        self._signals.log.emit(
+                            f"PROJ_X HIT  addr=0x{addr:X}  {old:.4f}→{new:.4f}  "
+                            f"cam_slot=0x{cam_slot:X}"
+                        )
+                        hits.append(('proj_x', cam_slot))
+                except Exception:
+                    pass
+            self._signals.log.emit(f"Diff complete: {len(hits)} hits found")
+            if hits:
+                self._signals.log.emit("→ paste a cam_slot into the cam_slot field and click Read FOV to verify")
         except Exception as exc:
             self._signals.log.emit(f"Diff scan ERROR: {exc}")
         finally:
