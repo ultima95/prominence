@@ -68,6 +68,10 @@ class SessionPanel(QWidget):
         self._btn = QPushButton("Attach")
         self._btn.clicked.connect(self._on_btn)
         row1.addWidget(self._btn)
+        fetch_btn = QPushButton("Fetch Pack…")
+        fetch_btn.setToolTip("Download GamePack from server using saved credentials")
+        fetch_btn.clicked.connect(self._fetch_game_pack)
+        row1.addWidget(fetch_btn)
         row1.addStretch()
         root.addLayout(row1)
 
@@ -118,6 +122,39 @@ class SessionPanel(QWidget):
         self._btn.setText("Attach")
         self.detached.emit()
         _log.info("session_panel: detached")
+
+    def _fetch_game_pack(self):
+        profile = self._profile_combo.currentData()
+        profile_key = profile.key if profile else 'skyclient_dx11'
+        try:
+            from prominence.game_pack_fetch import fetch_game_pack
+            from PySide6.QtWidgets import QProgressDialog
+            from PySide6.QtCore import Qt
+            dlg = QProgressDialog("Fetching GamePack from server…", None, 0, 0, self)
+            dlg.setWindowModality(Qt.WindowModality.WindowModal)
+            dlg.show()
+            import threading
+            result = [None, None]
+            def _run():
+                try:
+                    result[0] = fetch_game_pack(profile=profile_key)
+                except Exception as exc:
+                    result[1] = exc
+            t = threading.Thread(target=_run, daemon=True)
+            t.start()
+            while t.is_alive():
+                __import__('time').sleep(0.1)
+                from PySide6.QtWidgets import QApplication
+                QApplication.processEvents()
+            dlg.close()
+            if result[1]:
+                QMessageBox.critical(self, "Fetch Failed", str(result[1]))
+            else:
+                QMessageBox.information(self, "GamePack Saved",
+                    f"Saved to:\n{result[0]}\n\nRefreshing pack list…")
+                self._refresh_packs()
+        except Exception as exc:
+            QMessageBox.critical(self, "Error", str(exc))
 
     @property
     def session_manager(self) -> SessionManager:
