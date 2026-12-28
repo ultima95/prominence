@@ -4,9 +4,10 @@ import ctypes
 import ctypes.wintypes
 import logging
 import struct
+import threading
 from typing import Optional
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, Signal, QObject
 from PySide6.QtWidgets import (
     QDialog, QDoubleSpinBox, QHBoxLayout, QLabel, QPlainTextEdit,
     QPushButton, QVBoxLayout, QWidget,
@@ -69,6 +70,10 @@ def _scan_float(handle: int, target: float, max_hits: int = 50) -> list[int]:
 _log = logging.getLogger(__name__)
 
 
+class _Signals(QObject):
+    log = Signal(str)
+
+
 class _LogHandler(logging.Handler):
     def __init__(self, callback):
         super().__init__()
@@ -85,8 +90,11 @@ class DebugWindow(QDialog):
     def __init__(self, session_manager: SessionManager, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Debug")
-        self.resize(600, 500)
+        self.resize(620, 540)
         self._sm = session_manager
+        self._signals = _Signals()
+        self._signals.log.connect(self._append_log)
+        self._scanning = False
         self._build_ui()
         self._install_log_handler()
         self._timer = QTimer(self)
@@ -125,9 +133,9 @@ class DebugWindow(QDialog):
         self._scan_spin.setValue(120.0)
         self._scan_spin.setDecimals(0)
         scan_row.addWidget(self._scan_spin)
-        scan_btn = QPushButton("Scan proj_x → game_main")
-        scan_btn.clicked.connect(self._scan_for_game_main)
-        scan_row.addWidget(scan_btn)
+        self._scan_btn = QPushButton("Scan proj_x → game_main")
+        self._scan_btn.clicked.connect(self._scan_for_game_main)
+        scan_row.addWidget(self._scan_btn)
         scan_row.addStretch()
         root.addLayout(scan_row)
 
@@ -187,6 +195,9 @@ class DebugWindow(QDialog):
             self._append_log(f"ERROR: invalid hex value '{txt}'")
 
     def _scan_for_game_main(self):
+        if self._scanning:
+            self._append_log("Scan already running...")
+            return
         import math
         s = self._sm.session
         if s is None:
@@ -195,12 +206,36 @@ class DebugWindow(QDialog):
         from prominence.core.memory import camera_reader
         cfg = camera_reader.cfg(s.profile_key)
         fov_deg = self._scan_spin.value()
+        self._scanning = True
+        self._scan_btn.setEnabled(False)
+        self._scan_btn.setText("Scanning... (wait)")
+        t = threading.Thread(target=self._scan_thread, args=(s, cfg, fov_deg), daemon=True)
+        t.start()
+
+    def _scan_thread(self, s, cfg, fov_deg):
+        try:
+            self._do_scan(s, cfg, fov_deg)
+        finally:
+            self._scanning = False
+            self._signals.log.emit("--- scan complete ---")
+            # re-enable button via signal
+            from PySide6.QtCore import QMetaObject, Qt
+            QMetaObject.invokeMethod(self._scan_btn, "setText", Qt.QueuedConnection,
+                                     __import__('PySide6.QtCore', fromlist=['Q_ARG']).Q_ARG(str, "Scan proj_x → game_main"))
+            QMetaObject.invokeMethod(self._scan_btn, "setEnabled", Qt.QueuedConnection,
+                                     __import__('PySide6.QtCore', fromlist=['Q_ARG']).Q_ARG(bool, True))
+
+    def _log_t(self, msg: str):
+        self._signals.log.emit(msg)
+
+    def _do_scan(self, s, cfg, fov_deg):
+        import math
 
         # Compute expected proj_x from horizontal FOV
         half_rad = math.radians(fov_deg / 2.0)
         expected_proj_x = 1.0 / math.tan(half_rad)
         tol = 0.005
-        self._append_log(
+        self._log_t(
             f"Scanning for proj_x={expected_proj_x:.4f} ± {tol} "
             f"(derived from {fov_deg}° horizontal FOV) in pid={s.pid} ..."
         )
@@ -242,7 +277,7 @@ class DebugWindow(QDialog):
                                     py_val  = s._reader.read_f32(cam_slot + cfg.proj_y)
                                     if (20.0 < fov_val < 180.0 and
                                             math.isfinite(py_val) and 0.001 < abs(py_val) < 100.0):
-                                        self._append_log(
+                                        self._log_t(
                                             f"  cam_slot=0x{cam_slot:X}  "
                                             f"fov={fov_val:.1f}°  proj_x={val:.4f}  proj_y={py_val:.4f}"
                                         )
@@ -256,11 +291,11 @@ class DebugWindow(QDialog):
                     break
                 addr = next_addr
 
-            self._append_log(f"cam_slot candidates: {len(confirmed)} (scanned {total_regions} regions)")
+            self._log_t(f"cam_slot candidates: {len(confirmed)} (scanned {total_regions} regions)")
 
             # Phase 2: for each cam_slot, scan memory for 8-byte pointer to it
             for cam_slot in confirmed:
-                self._append_log(f"Searching for pointer to cam_slot=0x{cam_slot:X} ...")
+                self._log_t(f"Searching for pointer to cam_slot=0x{cam_slot:X} ...")
                 packed_ptr = struct.pack('<Q', cam_slot)
                 addr2 = 0
                 mbi2 = _MEMORY_BASIC_INFORMATION()
@@ -296,13 +331,13 @@ class DebugWindow(QDialog):
 
                 for ptr_addr in ptr_hits:
                     game_main = ptr_addr - cfg.cam_slot_from_gm
-                    self._append_log(
+                    self._log_t(
                         f"  *** CANDIDATE game_main=0x{game_main:X} ***  "
                         f"(ptr@0x{ptr_addr:X} → cam_slot=0x{cam_slot:X})"
                     )
-                    self._append_log(f"  → paste 0x{game_main:X} into the manual field above and click Apply")
+                    self._log_t(f"  → paste 0x{game_main:X} into the manual field above and click Apply")
         except Exception as exc:
-            self._append_log(f"SCAN EXCEPTION: {exc}")
+            self._log_t(f"SCAN EXCEPTION: {exc}")
 
     def _test_pov(self):
         s = self._sm.session
