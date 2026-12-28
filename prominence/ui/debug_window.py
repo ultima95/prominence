@@ -119,17 +119,29 @@ class DebugWindow(QDialog):
 
         # Scan row
         scan_row = QHBoxLayout()
-        scan_row.addWidget(QLabel("Scan FOV float:"))
+        scan_row.addWidget(QLabel("Game FOV (from settings):"))
         self._scan_spin = QDoubleSpinBox()
         self._scan_spin.setRange(1.0, 360.0)
         self._scan_spin.setValue(120.0)
-        self._scan_spin.setDecimals(1)
+        self._scan_spin.setDecimals(0)
         scan_row.addWidget(self._scan_spin)
-        scan_btn = QPushButton("Scan → find cam_slot + game_main")
+        scan_btn = QPushButton("Scan proj_x → game_main")
         scan_btn.clicked.connect(self._scan_for_game_main)
         scan_row.addWidget(scan_btn)
         scan_row.addStretch()
         root.addLayout(scan_row)
+
+        # Manual game_main row
+        gm_row = QHBoxLayout()
+        gm_row.addWidget(QLabel("Or set game_main manually (hex):"))
+        self._gm_input = __import__('PySide6.QtWidgets', fromlist=['QLineEdit']).QLineEdit()
+        self._gm_input.setPlaceholderText("e.g. 0x1A2B3C4D")
+        gm_row.addWidget(self._gm_input)
+        gm_set_btn = QPushButton("Apply")
+        gm_set_btn.clicked.connect(self._apply_game_main)
+        gm_row.addWidget(gm_set_btn)
+        gm_row.addStretch()
+        root.addLayout(gm_row)
 
         # Log view
         self._log_view = QPlainTextEdit()
@@ -161,79 +173,134 @@ class DebugWindow(QDialog):
         bases_str = '  '.join(f"{k}=0x{v:X}" for k, v in bases.items()) if bases else "(empty)"
         self._bases_label.setText(f"Bases: {bases_str}")
 
+    def _apply_game_main(self):
+        s = self._sm.session
+        if s is None:
+            self._append_log("ERROR: not attached")
+            return
+        txt = self._gm_input.text().strip()
+        try:
+            val = int(txt, 16) if txt.startswith('0x') or txt.startswith('0X') else int(txt)
+            s._bases['game_main'] = val
+            self._append_log(f"game_main set to 0x{val:X} — click 'Test POV resolve' to verify")
+        except ValueError:
+            self._append_log(f"ERROR: invalid hex value '{txt}'")
+
     def _scan_for_game_main(self):
+        import math
         s = self._sm.session
         if s is None:
             self._append_log("ERROR: not attached")
             return
         from prominence.core.memory import camera_reader
         cfg = camera_reader.cfg(s.profile_key)
-        fov_target = self._scan_spin.value()
-        self._append_log(f"Scanning for FOV={fov_target} in pid={s.pid} ...")
+        fov_deg = self._scan_spin.value()
+
+        # Compute expected proj_x from horizontal FOV
+        half_rad = math.radians(fov_deg / 2.0)
+        expected_proj_x = 1.0 / math.tan(half_rad)
+        tol = 0.005
+        self._append_log(
+            f"Scanning for proj_x={expected_proj_x:.4f} ± {tol} "
+            f"(derived from {fov_deg}° horizontal FOV) in pid={s.pid} ..."
+        )
         try:
             handle = s._reader._handle
-            hits = _scan_float(handle, fov_target)
-            self._append_log(f"Found {len(hits)} float matches for {fov_target}")
-            import math
+            ntdll = ctypes.WinDLL('ntdll')
             confirmed = []
-            for fov_addr in hits:
-                cam_slot = fov_addr - cfg.view
-                try:
-                    px = s._reader.read_f32(cam_slot + cfg.proj_x)
-                    py = s._reader.read_f32(cam_slot + cfg.proj_y)
-                    fov2 = s._reader.read_f32(fov_addr)
-                    if (math.isfinite(px) and math.isfinite(py) and
-                            px != 0.0 and py != 0.0 and
-                            abs(fov2 - fov_target) < 1.0):
-                        self._append_log(f"  → cam_slot=0x{cam_slot:X}  fov={fov2:.1f}  proj_x={px:.4f}  proj_y={py:.4f}")
-                        confirmed.append((fov_addr, cam_slot))
-                except Exception:
-                    pass
-            self._append_log(f"cam_slot candidates: {len(confirmed)}")
+            addr = 0
+            mbi = _MEMORY_BASIC_INFORMATION()
+            total_regions = 0
+            while len(confirmed) < 30:
+                ret = _kernel32.VirtualQueryEx(
+                    ctypes.c_void_p(handle), ctypes.c_void_p(addr),
+                    ctypes.byref(mbi), ctypes.sizeof(mbi))
+                if ret == 0:
+                    break
+                protect = mbi.Protect & 0xFF
+                if mbi.State == _MEM_COMMIT and protect in _PAGE_READABLE and mbi.RegionSize > 0:
+                    total_regions += 1
+                    try:
+                        buf = (ctypes.c_char * mbi.RegionSize)()
+                        read_sz = ctypes.c_size_t(0)
+                        ntdll.NtReadVirtualMemory(
+                            ctypes.c_void_p(handle), ctypes.c_void_p(mbi.BaseAddress),
+                            buf, ctypes.c_size_t(mbi.RegionSize), ctypes.byref(read_sz))
+                        data = bytes(buf[:read_sz.value])
+                        for i in range(0, len(data) - 4, 4):
+                            val = struct.unpack_from('<f', data, i)[0]
+                            if not math.isfinite(val):
+                                continue
+                            if abs(val - expected_proj_x) <= tol:
+                                px_addr = (mbi.BaseAddress or 0) + i
+                                # px_addr = cam_slot + proj_x_offset
+                                cam_slot = px_addr - cfg.proj_x
+                                if cam_slot < 0x10000:
+                                    continue  # too low — not a valid heap address
+                                try:
+                                    fov_val = s._reader.read_f32(cam_slot + cfg.view)
+                                    py_val  = s._reader.read_f32(cam_slot + cfg.proj_y)
+                                    if (20.0 < fov_val < 180.0 and
+                                            math.isfinite(py_val) and 0.001 < abs(py_val) < 100.0):
+                                        self._append_log(
+                                            f"  cam_slot=0x{cam_slot:X}  "
+                                            f"fov={fov_val:.1f}°  proj_x={val:.4f}  proj_y={py_val:.4f}"
+                                        )
+                                        confirmed.append(cam_slot)
+                                except Exception:
+                                    pass
+                    except Exception:
+                        pass
+                next_addr = (mbi.BaseAddress or 0) + (mbi.RegionSize or 1)
+                if next_addr <= addr:
+                    break
+                addr = next_addr
 
-            for fov_addr, cam_slot in confirmed:
-                # Scan for pointer to cam_slot → address holding it = game_main + cam_slot_from_gm
-                gm_candidates = _scan_float(handle, 0.0)  # rough — scan ptr
-                # Better: search for 8-byte ptr = cam_slot
+            self._append_log(f"cam_slot candidates: {len(confirmed)} (scanned {total_regions} regions)")
+
+            # Phase 2: for each cam_slot, scan memory for 8-byte pointer to it
+            for cam_slot in confirmed:
+                self._append_log(f"Searching for pointer to cam_slot=0x{cam_slot:X} ...")
                 packed_ptr = struct.pack('<Q', cam_slot)
+                addr2 = 0
+                mbi2 = _MEMORY_BASIC_INFORMATION()
                 ptr_hits = []
-                addr = 0
-                mbi = _MEMORY_BASIC_INFORMATION()
-                while len(ptr_hits) < 20:
+                while len(ptr_hits) < 10:
                     ret = _kernel32.VirtualQueryEx(
-                        ctypes.c_void_p(handle), ctypes.c_void_p(addr),
-                        ctypes.byref(mbi), ctypes.sizeof(mbi))
-                    if ret == 0: break
-                    protect = mbi.Protect & 0xFF
-                    if mbi.State == _MEM_COMMIT and protect in _PAGE_READABLE and mbi.RegionSize > 0:
+                        ctypes.c_void_p(handle), ctypes.c_void_p(addr2),
+                        ctypes.byref(mbi2), ctypes.sizeof(mbi2))
+                    if ret == 0:
+                        break
+                    protect2 = mbi2.Protect & 0xFF
+                    if mbi2.State == _MEM_COMMIT and protect2 in _PAGE_READABLE and mbi2.RegionSize > 0:
                         try:
-                            buf = (ctypes.c_char * mbi.RegionSize)()
-                            read = ctypes.c_size_t(0)
-                            ntdll = ctypes.WinDLL('ntdll')
+                            buf2 = (ctypes.c_char * mbi2.RegionSize)()
+                            rsz2 = ctypes.c_size_t(0)
                             ntdll.NtReadVirtualMemory(
-                                ctypes.c_void_p(handle), ctypes.c_void_p(mbi.BaseAddress),
-                                buf, ctypes.c_size_t(mbi.RegionSize), ctypes.byref(read))
-                            data = bytes(buf[:read.value])
-                            i = 0
-                            while i <= len(data) - 8:
-                                idx = data.find(packed_ptr, i)
-                                if idx == -1: break
-                                ptr_hits.append(mbi.BaseAddress + idx)
-                                i = idx + 8
+                                ctypes.c_void_p(handle), ctypes.c_void_p(mbi2.BaseAddress),
+                                buf2, ctypes.c_size_t(mbi2.RegionSize), ctypes.byref(rsz2))
+                            data2 = bytes(buf2[:rsz2.value])
+                            i2 = 0
+                            while i2 <= len(data2) - 8:
+                                idx2 = data2.find(packed_ptr, i2)
+                                if idx2 == -1:
+                                    break
+                                ptr_hits.append((mbi2.BaseAddress or 0) + idx2)
+                                i2 = idx2 + 8
                         except Exception:
                             pass
-                    next_addr = (mbi.BaseAddress or 0) + (mbi.RegionSize or 1)
-                    if next_addr <= addr: break
-                    addr = next_addr
+                    na = (mbi2.BaseAddress or 0) + (mbi2.RegionSize or 1)
+                    if na <= addr2:
+                        break
+                    addr2 = na
 
                 for ptr_addr in ptr_hits:
-                    # ptr_addr = game_main + cam_slot_from_gm
                     game_main = ptr_addr - cfg.cam_slot_from_gm
                     self._append_log(
-                        f"  CANDIDATE game_main=0x{game_main:X}  "
-                        f"(ptr@0x{ptr_addr:X} → cam_slot=0x{cam_slot:X}  fov@0x{fov_addr:X})"
+                        f"  *** CANDIDATE game_main=0x{game_main:X} ***  "
+                        f"(ptr@0x{ptr_addr:X} → cam_slot=0x{cam_slot:X})"
                     )
-                    self._append_log(f"  → Add to GamePack: bases.game_main = {game_main}")
+                    self._append_log(f"  → paste 0x{game_main:X} into the manual field above and click Apply")
         except Exception as exc:
             self._append_log(f"SCAN EXCEPTION: {exc}")
 
