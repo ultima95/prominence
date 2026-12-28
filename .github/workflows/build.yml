@@ -1,0 +1,39 @@
+name: Build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install dependencies
+        run: pip install PySide6 nuitka ordered-set zstandard
+
+      - name: Build
+        run: |
+          python -m nuitka `
+            --onefile `
+            --windows-console-mode=disable `
+            --include-package=prominence `
+            --include-package=prominence_shared `
+            --include-data-dir=data=data `
+            --include-data-files=prominence/core/memory/_aob_native.pyd=prominence/core/memory/_aob_native.pyd `
+            --output-filename=prominence-standalone.exe `
+            --assume-yes-for-downloads `
+            run.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prominence-standalone-${{ github.ref_name }}
+          path: prominence-standalone.exe
+          retention-days: 30
