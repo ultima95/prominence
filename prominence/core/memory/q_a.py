@@ -55,7 +55,7 @@ def _A2(handle: int, address: int, data: bytes) -> None:  # line 55 [C]
     # Internal WriteProcessMemory wrapper.
     size = len(data)
     written = ctypes.c_size_t(0)
-    buf = ctypes.cast(data, ctypes.c_char_p)
+    buf = ctypes.create_string_buffer(data, size)
     ok = _kernel32.WriteProcessMemory(
         handle,
         ctypes.c_void_p(address),

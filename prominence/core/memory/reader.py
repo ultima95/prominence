@@ -73,7 +73,7 @@ class MemoryReader:  # [C] class implied by usage throughout codebase
         self._wow64 = bool(wow64)
 
     def read_bytes(self, address: int, size: int) -> bytes:  # [C]
-        buf = (ctypes.c_byte * size)()
+        buf = (ctypes.c_ubyte * size)()
         read = ctypes.c_size_t(0)
         status = _ntdll.NtReadVirtualMemory(
             self._handle,
