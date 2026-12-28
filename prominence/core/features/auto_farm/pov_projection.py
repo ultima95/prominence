@@ -23,15 +23,22 @@ class SavedProjection:  # line 16
         self._proj_x: Optional[float] = None
         self._proj_y: Optional[float] = None
         self._is_proven: bool = False
+        self._addr_x: Optional[int] = None
+        self._addr_y: Optional[int] = None
+
+    def configure(self, cam_slot: int, cfg) -> None:
+        self._addr_x = cam_slot + cfg.proj_x
+        self._addr_y = cam_slot + cfg.proj_y
 
     def available(self) -> bool:  # line 21
         return self._proj_x is not None and self._proj_y is not None
 
     def read(self, reader, cfg) -> None:  # line 24
+        if self._addr_x is None or self._addr_y is None:
+            return
         try:
-            state = camera_projection.read(reader, cfg)
-            # ProjectionState has 4 fields: (fov, aspect, proj_x, proj_y) [C]
-            proj_x, proj_y = state.proj_x, state.proj_y
+            proj_x = reader.read_f32(self._addr_x)
+            proj_y = reader.read_f32(self._addr_y)
             if self._view_plausible(proj_x):
                 self._set_saved(proj_x, proj_y)
         except Exception as exc:
@@ -70,8 +77,8 @@ class SavedProjection:  # line 16
             return False
         return True
 
-    def _get_pair_addresses(self) -> tuple[Optional[int], Optional[int]]:  # [I]
-        return (None, None)
+    def _get_pair_addresses(self) -> tuple[Optional[int], Optional[int]]:
+        return (self._addr_x, self._addr_y)
 
     def collapse(self, writes: WriteService, reader, cfg) -> bool:  # line 55
         self.read(reader, cfg)

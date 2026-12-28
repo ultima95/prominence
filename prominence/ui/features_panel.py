@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from prominence.core.features.auto_farm.pov_feature import PovFeature
 from prominence.core.features.missile_turn_rate.engine import MissileTurnRateEngine
 from prominence.core.features.pet_reattack.engine import PetReattackEngine
 from prominence.core.features.skill_cooldown.engine import SkillCooldownEngine
@@ -52,6 +53,7 @@ class FeaturesPanel(QWidget):
         super().__init__(parent)
         self._sm = session_manager
 
+        self._pov_feature = PovFeature()
         self._missile_engine = MissileTurnRateEngine()
         self._skill_cd_engine = SkillCooldownEngine()
         self._pet_engine = PetReattackEngine()
@@ -179,15 +181,14 @@ class FeaturesPanel(QWidget):
         session = self._session()
         if session is None:
             return
+        ws = build_pov_write_service(session)
+        if ws is None:
+            return
         if checked:
-            ws = build_pov_write_service(session)
-            if ws:
-                addr = _resolve_offset(session, 'pov_address')
-                if addr is not None:
-                    try:
-                        ws.write_f32(addr, self._pov_spin.value())
-                    except Exception as exc:
-                        _log.debug("pov write: %s", exc)
+            self._pov_feature.enable(session, ws)
+            self._pov_feature.set_fov(session, ws, self._pov_spin.value())
+        else:
+            self._pov_feature.disable(ws)
 
     def _on_pov_value(self, val: float):
         if not self._pov_check.isChecked():
@@ -197,12 +198,7 @@ class FeaturesPanel(QWidget):
             return
         ws = build_pov_write_service(session)
         if ws:
-            addr = _resolve_offset(session, 'pov_address')
-            if addr is not None:
-                try:
-                    ws.write_f32(addr, val)
-                except Exception as exc:
-                    _log.debug("pov write: %s", exc)
+            self._pov_feature.set_fov(session, ws, val)
 
     def _on_speed_toggle(self, checked: bool):
         session = self._session()
@@ -344,6 +340,7 @@ class FeaturesPanel(QWidget):
 
     @Slot()
     def on_session_detached(self):
+        self._pov_feature.reset()
         self._missile_engine.stop()
         self._pet_engine.stop()
         self._skill_cd_engine.set_write_service(None)
