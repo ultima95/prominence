@@ -26,7 +26,6 @@ jobs:
             --windows-console-mode=disable `
             --include-package=prominence `
             --include-package=prominence_shared `
-            --include-data-dir=data=data `
             --include-data-files=prominence/core/memory/_aob_native.pyd=prominence/core/memory/_aob_native.pyd `
             --output-filename=prominence-standalone.exe `
             --assume-yes-for-downloads `

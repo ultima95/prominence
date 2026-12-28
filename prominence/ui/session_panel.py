@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -21,7 +22,21 @@ from prominence.game_pack_local import available_packs, load_game_pack
 
 _log = logging.getLogger(__name__)
 
-_DATA_DIR = Path(__file__).resolve().parents[2] / 'data' / 'game_packs'
+def _find_game_packs_dir() -> Path:
+    # Compiled (Nuitka onefile / PyInstaller): look next to the executable
+    # Source: look in project root/data/game_packs
+    exe_dir = Path(sys.executable).parent
+    candidates = [
+        exe_dir / 'game_packs',                                       # next to .exe
+        exe_dir / 'data' / 'game_packs',                              # next to python.exe
+        Path(__file__).resolve().parents[2] / 'data' / 'game_packs',  # source fallback
+    ]
+    for c in candidates:
+        if c.exists():
+            return c
+    return candidates[0]  # default: next to .exe (user creates it)
+
+_DATA_DIR = _find_game_packs_dir()
 
 
 class SessionPanel(QWidget):
