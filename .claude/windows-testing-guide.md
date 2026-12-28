@@ -1,40 +1,45 @@
 # Windows Testing Guide
 
-## Setup
+## Option A — Run from source
 
 ```powershell
 # 1. Install Python 3.14 from python.org (Windows x64)
-# 2. Install PySide6
 pip install PySide6
-
-# 3. Run
 cd Prominence-standalone
 python run.py
 ```
 
-## GamePack capture (do this first)
+## Option B — Compiled exe (GitHub Actions)
 
-Need real offsets before features work. Current `data/game_packs/skyclient_dx11_5.2.6.46.json` has zeros.
+Push a tag → CI builds `prominence-standalone.exe` via Nuitka.
+```bash
+git tag v0.1.0 && git push origin main --tags
+```
+Download artifact from GitHub Actions → `prominence-standalone.exe`.
 
-**Easiest: Fiddler Classic**
+## GamePack setup (do this first — without it POV write silently fails)
+
+**Where to place it:**
+- Compiled exe: create `game_packs\` folder next to `prominence-standalone.exe`
+- Source mode: `data\game_packs\` in project root
+
+**Capture from original Prominence — Fiddler Classic (easiest):**
 1. Install Fiddler Classic (free, getfiddler.com)
-2. Tools → Options → HTTPS → check "Decrypt HTTPS traffic" → install cert when prompted
-3. Run original Prominence v3.5.12 and log in
-4. In Fiddler, filter: `Host: daat-admin-web.vercel.app`
-5. Find `GET /api/v1/game-pack` request
-6. Click response → Raw tab → copy JSON body
-7. Paste into `data/game_packs/skyclient_dx11_5.2.6.46.json`
-8. Remove the `"signature"` field
+2. Tools → Options → HTTPS → "Decrypt HTTPS traffic" → install cert
+3. Run original Prominence v3.5.12, log in
+4. In Fiddler: filter `Host: daat-admin-web.vercel.app`
+5. Find `GET /api/v1/game-pack` → Response → Raw tab → copy JSON body
+6. Save as `game_packs\<anyname>.json`, remove the `"signature"` field
 
 **Alternative: mitmproxy**
 ```powershell
 pip install mitmproxy
-# Run as admin:
-mitmweb --listen-port 8080
+mitmweb --listen-port 8080          # run as admin
 certutil -addstore root "$env:USERPROFILE\.mitmproxy\mitmproxy-ca-cert.cer"
-# Set system proxy: 127.0.0.1:8080
-# Run Prominence → capture /api/v1/game-pack response
+# Set system proxy 127.0.0.1:8080, run Prominence, capture /api/v1/game-pack
 ```
+
+**Filename:** any `.json` name works — it becomes the display name in the pack dropdown.
 
 ## Phase 3 gate test checklist
 

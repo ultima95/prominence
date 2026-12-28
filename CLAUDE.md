@@ -15,11 +15,24 @@ Requires: CPython 3.14, Windows x64, SkyClient.exe running. See `.claude/windows
 
 Code files use `[C]` = confirmed from binary decompile, `[I]` = inferred/stub. Never change `[C]` values without RE evidence.
 
+## Build
+
+```powershell
+# Source (dev)
+pip install PySide6 && python run.py
+
+# Compiled exe (CI)
+git tag v0.1.0 && git push origin main --tags
+# → GitHub Actions builds prominence-standalone.exe via Nuitka
+```
+
+GamePack JSON goes **next to the exe** in `game_packs\` (compiled) or `data\game_packs\` (source). Filename doesn't matter — any `.json` appears in the dropdown. See `.claude/windows-testing-guide.md`.
+
 ## Critical constraints
 
-- `prominence/core/memory/_aob_native.pyd` — Rust/PyO3 15MB binary. **Never modify.** Calls `ObfuscatedPattern.materialize()` from Python-side GamePack to get AOB bytes, then scans game memory. Finds `game_main` and `shuttle` base addresses.
+- `prominence/core/memory/_aob_native.pyd` — Rust/PyO3 16MB binary, committed to repo. **Never modify.** Calls `ObfuscatedPattern.materialize()` from Python-side GamePack to get AOB bytes, then scans game memory. Finds `game_main` and `shuttle` base addresses.
 - `prominence/core/memory/q_a.py` and `reader.py` — `ctypes.WinDLL('kernel32'/'ntdll')` at module top. Windows only; importing on macOS crashes.
-- `data/game_packs/*.json` — gitignored except the mock. Real files contain game offsets; never commit.
+- `data/game_packs/*.json` — gitignored. Real files contain game offsets; never commit. Place next to exe instead.
 - All `[C]` numeric constants (camera offsets, XOR key, write purposes, SIGNER_SHA256) are from binary decompile — do not change without RE evidence.
 - `driver_reader.py` / `driver_service.py` — out of scope. SkyClient DX11 (`anticheat=False`) does not need the driver. `q_m.running()` always returns False (`_AC_SERVICE_NAMES = ()`).
 
@@ -90,7 +103,7 @@ Write purpose: `agear_projection` (not `agear_pov`) for `skyclient_dx11`. See `.
 
 ## GamePack status
 
-`data/game_packs/skyclient_dx11_5.2.6.46.json` has zero offsets (mock). `game_main` base = 0 → POV write silently fails. Fix: network-capture real GamePack from original Prominence app. See `.claude/windows-testing-guide.md` and `.claude/gamepack-schema.md`.
+Mock file `data/game_packs/skyclient_dx11_5.2.6.46.json` has zero offsets → `game_main` = 0 → POV write silently fails. Fix: network-capture real GamePack from original Prominence, place as `game_packs\<name>.json` next to the exe. See `.claude/windows-testing-guide.md` and `.claude/gamepack-schema.md`.
 
 ## Phase status
 

@@ -42,10 +42,13 @@ Gate: full workflow from UI without touching terminal. **Not tested** (needs Win
 
 ## Blockers
 
-1. **Real GamePack** — `data/game_packs/skyclient_dx11_5.2.6.46.json` has zero offsets.
-   Fix: network capture of original Prominence → `daat-admin-web.vercel.app/api/v1/game-pack`
+1. **Real GamePack** — mock JSON has zero offsets → `game_main` = 0 → POV write fails silently.
+   Fix: capture `GET /api/v1/game-pack` from original Prominence via Fiddler/mitmproxy.
+   Place result as `game_packs/<name>.json` **next to the exe** (or `data/game_packs/` in source mode).
+   Remove `"signature"` field. See `windows-testing-guide.md`.
 
 2. **Windows test** — all code is Windows-only (ctypes Win32). Can't verify on macOS.
 
-3. **game_main base** — requires `_aob_native.pyd` AOB scan which needs real GamePack patterns.
-   POV feature is fully implemented but chain starts at game_main.
+## No longer blocked
+
+- **`_aob_native.pyd`** — committed to repo (`bf15c05`, 16MB). CI build includes it via `--include-data-files`.
