@@ -174,18 +174,22 @@ class DebugWindow(QDialog):
             handle = s._reader._handle
             hits = _scan_float(handle, fov_target)
             self._append_log(f"Found {len(hits)} float matches for {fov_target}")
+            import math
             confirmed = []
             for fov_addr in hits:
-                # fov_addr = cam_slot + view(80)
                 cam_slot = fov_addr - cfg.view
                 try:
                     px = s._reader.read_f32(cam_slot + cfg.proj_x)
                     py = s._reader.read_f32(cam_slot + cfg.proj_y)
-                    if 0.001 < abs(px) < 100.0 and 0.001 < abs(py) < 100.0:
-                        self._append_log(f"  → cam_slot candidate: 0x{cam_slot:X}  proj_x={px:.4f} proj_y={py:.4f}")
+                    fov2 = s._reader.read_f32(fov_addr)
+                    if (math.isfinite(px) and math.isfinite(py) and
+                            px != 0.0 and py != 0.0 and
+                            abs(fov2 - fov_target) < 1.0):
+                        self._append_log(f"  → cam_slot=0x{cam_slot:X}  fov={fov2:.1f}  proj_x={px:.4f}  proj_y={py:.4f}")
                         confirmed.append((fov_addr, cam_slot))
                 except Exception:
                     pass
+            self._append_log(f"cam_slot candidates: {len(confirmed)}")
 
             for fov_addr, cam_slot in confirmed:
                 # Scan for pointer to cam_slot → address holding it = game_main + cam_slot_from_gm

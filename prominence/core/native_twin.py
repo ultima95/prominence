@@ -5,10 +5,12 @@ from types import SimpleNamespace
 from typing import Any
 
 def has(profile_key: str) -> bool:
-    """Return True if the native extension supports the given client profile."""
+    """Return True if the native extension is importable (supports all profiles)."""
     try:
-        import _aob_native
-        return hasattr(_aob_native, 'supports') and bool(_aob_native.supports(profile_key))
+        import _aob_native  # noqa: F401
+        if hasattr(_aob_native, 'supports'):
+            return bool(_aob_native.supports(profile_key))
+        return True  # module loaded = assume supported
     except (ImportError, Exception):
         return False
 
