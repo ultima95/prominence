@@ -57,13 +57,73 @@ class SkillCooldownEngine:  # line 19
         _log.debug("skill cooldown: %s %.0f -> %.0f ms", self._skill_name(skill), current_ms, target_ms)
 
     def _get_skill_targets(self, session) -> list[tuple]:  # [I]
-        return []
+        # [I] reconstructed from constant blob
+        addresses = getattr(session, 'skill_node_addresses', {})
+        if callable(addresses):
+            addresses = addresses()
+        catalog = getattr(getattr(session, 'profile', None), 'catalog', None)
+        if catalog is None:
+            catalog = getattr(session, 'catalog', {})
+        result = []
+        for skill, node in (addresses or {}).items():
+            offered = getattr(catalog, 'is_offered', None)
+            if callable(offered):
+                try:
+                    if not offered(skill):
+                        continue
+                except Exception:
+                    continue
+            target = getattr(self, '_targets', {}).get(skill, None)
+            if target is None:
+                target = getattr(self, skill, None)
+            if target is not None:
+                try:
+                    result.append((skill, float(target)))
+                except (TypeError, ValueError):
+                    pass
+        return result
 
     def _resolve_cd_address(self, session, skill) -> Optional[int]:  # [I]
+        # [I] reconstructed from constant blob
+        reader = getattr(session, 'skill_cooldown_reader', None)
+        if reader is None:
+            try:
+                from prominence.core.memory import skill_cooldown_reader as reader
+            except Exception:
+                _log.debug("skill_cooldown: reader unavailable")
+                return None
+        nodes = getattr(session, 'skill_node_addresses', {})
+        if callable(nodes):
+            nodes = nodes()
+        node = (nodes or {}).get(skill)
+        chain = getattr(reader, 'cd_chain', None)
+        if node is not None and callable(chain):
+            try:
+                address = chain(session, node)
+                if address:
+                    return address
+            except Exception:
+                pass
+        resolve = getattr(reader, 'cd_address', None)
+        if callable(resolve):
+            try:
+                return resolve(session, getattr(session, '_gear', None) or getattr(session, 'current_gear', ''), self._skill_name(skill))
+            except Exception:
+                _log.debug("skill_cooldown: address resolve failed", exc_info=True)
         return None
 
     def _read_cd(self, session, address: int) -> Optional[float]:  # [I]
-        return None
+        # [I] reconstructed from constant blob
+        reader = getattr(session, '_reader', None)
+        if reader is None:
+            memory = getattr(session, 'memory', None)
+            reader = getattr(memory, 'reader', None)
+        try:
+            return float(reader.read_f64(address)) if reader is not None else None
+        except Exception:
+            _log.debug("skill_cooldown: cooldown read failed", exc_info=True)
+            return None
 
     def _skill_name(self, skill) -> str:  # [I]
-        return str(skill)
+        # [I] reconstructed from constant blob
+        return str(getattr(skill, 'name', skill))

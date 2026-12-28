@@ -67,11 +67,12 @@ class MissileTurnRateEngine:  # line 19
 
     def _steer(self, session, proj) -> None:
         """Write the effective turn rate bonus to the projectile's turn_rate_site."""
+        # [I] reconstructed from constant blob
         bonus = min(self._effective_bonus(), MAX_BONUS_DEG)
         if abs(bonus - getattr(self, '_last_total', 0.0)) < _EPSILON_DEG:
             return
         # address resolution via session resolver
-        addr = getattr(proj, 'turn_rate_site', None)
+        addr = self._get_turn_rate_site(proj)
         if addr is None:
             return
         try:
@@ -82,21 +83,92 @@ class MissileTurnRateEngine:  # line 19
             _log.warning("missile_turn_rate: write failed: %s", exc)
 
     def _get_projectiles(self, session) -> list:  # [I]
-        return []
+        # [I] reconstructed from constant blob
+        source = getattr(session, 'projectile_reader', None)
+        if source is None:
+            source = getattr(session, '_projectile_reader', None)
+        if source is None:
+            try:
+                from prominence.core.memory import projectile_reader as source
+            except Exception:
+                _log.debug("missile_turn_rate: projectile_reader unavailable")
+                return []
+        read = getattr(source, 'read_projectiles', None)
+        if read is None:
+            read = getattr(source, 'projectiles', None)
+        if not callable(read):
+            return []
+        try:
+            projectiles = read(session)
+        except TypeError:
+            try:
+                projectiles = read(getattr(session, '_reader', None), session)
+            except Exception:
+                _log.debug("missile_turn_rate: projectile read failed", exc_info=True)
+                return []
+        except Exception:
+            _log.debug("missile_turn_rate: projectile read failed", exc_info=True)
+            return []
+        result = []
+        for proj in projectiles or ():
+            owned = getattr(source, 'owned_by_us', None)
+            steerable = getattr(source, 'is_steerable_missile', None)
+            supported = getattr(source, 'supports_turn_rate', None)
+            try:
+                if callable(owned) and not owned(session, proj):
+                    continue
+                if callable(steerable) and not steerable(proj):
+                    continue
+                if callable(supported) and not supported(proj):
+                    continue
+            except Exception:
+                continue
+            result.append(proj)
+        return result
 
     def _get_turn_rate_site(self, proj) -> Optional[int]:  # [I]
-        return None
+        # [I] reconstructed from constant blob
+        site = getattr(proj, 'turn_rate_site', None)
+        if callable(site):
+            try:
+                site = site()
+            except Exception:
+                return None
+        if site is None:
+            site = getattr(proj, 'turn_rate_address', None)
+        return site if isinstance(site, int) and site else None
 
     def _base_rate(self) -> float:  # line 121
-        return 0.0  # [I] read from projectile reader
+        # [I] reconstructed from constant blob
+        value = getattr(self, '_base_turn_rate', None)
+        if value is not None:
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                pass
+        bases = getattr(self, '_base_by_template', {})
+        template = getattr(self, '_active_template', None)
+        try:
+            return float(bases.get(template, 0.0))
+        except (AttributeError, TypeError, ValueError):
+            return 0.0
 
     def _asked_bonus(self) -> float:  # line 139
-        return getattr(self, '_bonus_deg', MIN_BONUS_DEG)  # [I] from config
+        # [I] reconstructed from constant blob
+        try:
+            return float(getattr(self, '_bonus_deg', MIN_BONUS_DEG))
+        except (TypeError, ValueError):
+            return MIN_BONUS_DEG
 
     def _cap(self) -> float:  # line 148
-        return MAX_BONUS_DEG
+        # [I] reconstructed from constant blob
+        try:
+            return float(getattr(self, '_max_total', MAX_BONUS_DEG))
+        except (TypeError, ValueError):
+            return MAX_BONUS_DEG
 
     def _effective_bonus(self) -> float:  # line 156
+        # [I] reconstructed from constant blob
         asked = self._asked_bonus()
         cap = self._cap()
         return max(MIN_BONUS_DEG, min(asked, cap))

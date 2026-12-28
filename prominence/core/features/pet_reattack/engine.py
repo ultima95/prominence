@@ -132,9 +132,39 @@ class PetReattackEngine:  # line 23
         self._write.write_f64(address, self._floor)
 
     def _get_controller(self, session) -> Optional[object]:  # [I]
-        return None
+        # [I] reconstructed from constant blob
+        binding = getattr(session, 'controller_binding', None)
+        if binding is None:
+            binding = getattr(session, 'pet_controller', None)
+        if binding is None:
+            return None
+        controller = getattr(binding, 'controller', binding)
+        if callable(controller):
+            try:
+                controller = controller(session)
+            except TypeError:
+                controller = controller()
+            except Exception:
+                return None
+        return controller
 
     def _get_sweep_span(self, session, controller) -> tuple[Optional[float], Optional[float]]:  # [I]
+        # [I] reconstructed from constant blob
+        sweep = getattr(controller, '_floor_sweep', None)
+        if sweep is None:
+            sweep = getattr(controller, 'floor_sweep', None)
+        if callable(sweep):
+            try:
+                sweep = sweep(session)
+            except TypeError:
+                sweep = sweep()
+            except Exception:
+                return (None, None)
+        if isinstance(sweep, (tuple, list)) and len(sweep) >= 2:
+            try:
+                return float(sweep[0]), float(sweep[1])
+            except (TypeError, ValueError):
+                return (None, None)
         return (None, None)
 
     def _is_on(self) -> bool:  # line 149
@@ -150,15 +180,33 @@ class PetReattackEngine:  # line 23
         return min(max(self._typed_percent(), MIN_PCT), self._cap())
 
     def _clock_address(self, session) -> Optional[int]:  # line 178
-        return None  # [I] resolved via native_twin/pet_controller
+        # [I] reconstructed from constant blob
+        source = getattr(session, 'observe_clock_address', None)
+        if callable(source):
+            try:
+                source = source(session)
+            except TypeError:
+                source = source()
+            except Exception:
+                return None
+        return source if isinstance(source, int) and source else None
 
     def _read_clock(self, session) -> Optional[float]:  # line 182
+        # [I] reconstructed from constant blob
         address = self._clock_address(session)
         if address is None:
             return None
-        return None  # [I] read from process memory
+        reader = getattr(session, '_reader', None)
+        if reader is None:
+            reader = getattr(getattr(session, 'memory', None), 'reader', None)
+        try:
+            return float(reader.read_f64(address)) if reader is not None else None
+        except Exception:
+            _log.debug("pet_reattack: clock read failed", exc_info=True)
+            return None
 
     def _apply_percent(self, session) -> None:  # line 192; body 0x1814c01f0 [C]
+        # [I] reconstructed from constant blob
         # computes floor/event — not the direct write call
         effective = self._effective_percent()
         if self._natural_period <= 0:
@@ -166,6 +214,7 @@ class PetReattackEngine:  # line 23
         self._floor = self._natural_period * (effective / 100.0)
 
     def _compute_floor(self, effective_pct: float) -> float:  # [I]
+        # [I] reconstructed from constant blob
         if self._natural_period <= 0:
             return 0.0
         return self._natural_period * (effective_pct / 100.0)
