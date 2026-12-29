@@ -40,7 +40,9 @@ import time
 import probe
 
 MIN_CD_MS: float = 0.0
-MAX_CD_MS: float = 30000.0
+MAX_CD_WRITE_MS: float = 30000.0   # write cap — matches SkillCooldownEngine.MAX_TARGET_MS
+MAX_CD_READ_MS: float = 600000.0   # scan/read range — matches skill_cooldown_reader MAX_SANE_MS (10 min)
+MAX_CD_MS = MAX_CD_WRITE_MS        # alias for --address mode validation
 TOLERANCE_MS: float = 1.0
 POLL_S: float = 0.05
 SCAN_MIN: float = 500.0    # ignore sub-500 ms — too noisy
@@ -62,7 +64,7 @@ def read_f64(mem, addr: int) -> float | None:
 
 def read_cd(mem, addr: int) -> float | None:
     val = read_f64(mem, addr)
-    if val is None or not (MIN_CD_MS - 1.0 <= val <= MAX_CD_MS + 1.0):
+    if val is None or not (MIN_CD_MS - 1.0 <= val <= MAX_CD_READ_MS + 1.0):
         return None
     return val
 
@@ -99,14 +101,23 @@ def fmt(ms: float) -> str:
 # heap scanner
 # ---------------------------------------------------------------------------
 
+def heap_map(mem) -> list[tuple[int, int]]:
+    """Return list of (base, end) for all writable heap regions."""
+    return [(base, base + size) for base, size in mem.heap_regions()]
+
+
+def in_heap(addr: int, regions: list[tuple[int, int]]) -> bool:
+    return any(base <= addr < end for base, end in regions)
+
+
 def scan_heap(mem) -> dict[int, float]:
-    """Return {addr: value} for all f64 in [SCAN_MIN, MAX_CD_MS] found in heap."""
+    """Return {addr: value} for all f64 in [SCAN_MIN, MAX_CD_READ_MS] found in heap."""
     hits: dict[int, float] = {}
     for base, size in mem.heap_regions():
         blob = mem.read(base, size)
         for off in range(0, len(blob) - 7, 8):
             (val,) = struct.unpack_from("<d", blob, off)
-            if SCAN_MIN <= val <= MAX_CD_MS:
+            if SCAN_MIN <= val <= MAX_CD_READ_MS:
                 hits[base + off] = val
     return hits
 
@@ -240,6 +251,9 @@ def find_by_name(mem, skill_name: str, expected_cd_s: float | None) -> None:
     patterns = _name_patterns(skill_name)
     print(f"  Trying encodings: {[lbl for lbl, _ in patterns]}")
 
+    # collect writable heap map once — only writable addresses are valid write targets
+    writable = heap_map(mem)
+
     # search per encoding so we can report which worked
     hits: list[int] = []
     for label, pat in patterns:
@@ -268,20 +282,24 @@ def find_by_name(mem, skill_name: str, expected_cd_s: float | None) -> None:
         return
 
     print(f"  Total {len(hits)} hit(s). Scanning ±{SEARCH_RADIUS} bytes for f64 cooldowns…")
+    print(f"  (Scan range: {CD_SCAN_MIN:.0f} ms – {MAX_CD_READ_MS / 1000:.0f} s, writable heap only)")
 
-    # collect all f64 candidates near each name hit
+    # collect f64 candidates near each name hit — ONLY in writable heap regions
     candidates: dict[int, float] = {}
     for name_addr in hits:
         scan_start = max(0, name_addr - SEARCH_RADIUS) & ~7  # 8-byte aligned
         blob = mem.read(scan_start, SEARCH_RADIUS * 2 + 8)
         for off in range(0, len(blob) - 7, 8):
             (val,) = struct.unpack_from("<d", blob, off)
-            if CD_SCAN_MIN <= val <= MAX_CD_MS:
+            if CD_SCAN_MIN <= val <= MAX_CD_READ_MS:
                 addr = scan_start + off
-                candidates[addr] = val
+                if in_heap(addr, writable):   # only suggest addresses we can write
+                    candidates[addr] = val
 
     if not candidates:
-        print("  No cooldown-shaped f64 values found near the name.")
+        print("  No writable cooldown-shaped f64 found near the name.")
+        print("  The name string may be in a static/definition struct; the runtime counter is elsewhere.")
+        print("  Try: python cooldown.py --find   (value-change watcher, no name needed)")
         return
 
     # filter by expected cooldown if provided
@@ -342,7 +360,7 @@ def do_find(mem) -> None:
                 if new_val is None:
                     continue
                 # jumped UP by >1 s AND still in cooldown range
-                if new_val > old_val + 1000.0 and SCAN_MIN <= new_val <= MAX_CD_MS:
+                if new_val > old_val + 1000.0 and SCAN_MIN <= new_val <= MAX_CD_READ_MS:
                     new_jumps[addr] = new_val
 
             if new_jumps:
@@ -353,7 +371,7 @@ def do_find(mem) -> None:
                 # update snapshot for addresses that changed (non-skill noise)
                 for addr in list(snapshot):
                     v = read_f64(mem, addr)
-                    if v is not None and SCAN_MIN <= v <= MAX_CD_MS:
+                    if v is not None and SCAN_MIN <= v <= MAX_CD_READ_MS:
                         snapshot[addr] = v
                     elif v is not None:
                         del snapshot[addr]
@@ -407,7 +425,7 @@ def main() -> None:
                     help="expected cooldown in seconds to narrow results (use with --skill)")
     ap.add_argument("--address",
                     help="f64 skill cooldown address in hex (e.g. 0x1A2B3C4D)")
-    ap.add_argument("--ms", type=float, help=f"{MIN_CD_MS} to {MAX_CD_MS} ms")
+    ap.add_argument("--ms", type=float, help=f"{MIN_CD_MS} to {MAX_CD_WRITE_MS} ms (write cap)")
     ap.add_argument("--seconds", type=float, help="same as --ms but in seconds")
     ap.add_argument("--zero", action="store_true", help="set cooldown to 0.0 ms")
     ap.add_argument("--reset", action="store_true", help="restore saved value")
@@ -443,14 +461,14 @@ def main() -> None:
     if args.ms is not None:
         target_ms = args.ms
 
-    if target_ms is not None and not (MIN_CD_MS <= target_ms <= MAX_CD_MS):
-        ap.error(f"cooldown must be {MIN_CD_MS} – {MAX_CD_MS} ms")
+    if target_ms is not None and not (MIN_CD_MS <= target_ms <= MAX_CD_WRITE_MS):
+        ap.error(f"cooldown must be {MIN_CD_MS} – {MAX_CD_WRITE_MS} ms (write cap)")
 
     current = read_cd(mem, addr)
     if current is None:
         raise probe.ProbeError(
             f"Address {addr:#x} does not look like a skill cooldown field "
-            f"(value out of [{MIN_CD_MS}, {MAX_CD_MS}] ms or unreadable)."
+            f"(value out of [{MIN_CD_MS}, {MAX_CD_READ_MS}] ms or unreadable)."
         )
     print(f"Address {addr:#x}  current cooldown {fmt(current)}")
 
