@@ -74,10 +74,10 @@ POINTER → reader.read_ptr64(addr)
 
 ## Important: POV does NOT use this resolver
 
-`PovFeature` uses hardcoded camera offsets directly (see `.claude/pov-write-chain.md`). The resolver/CheatEntry system is for GamePack-driven features (vitals, sceneinfo, skill cooldown addresses, etc.) which all need a real GamePack.
+`PovFeature` finds the camera by class name with `camera_finder` and uses the offsets in `camera_math` (see `.claude/pov-write-chain.md`). The resolver/CheatEntry system is for GamePack-driven features (vitals, sceneinfo, skill cooldown addresses, etc.) which all need a real GamePack.
 
 ## `q_m.running()` — always returns False
 
 `_AC_SERVICE_NAMES = ()` — anticheat service names not recovered from binary [I].
 SCM query loops over an empty list → returns None → `running()` returns False.
-For SkyClient DX11 (`anticheat=False`), this is irrelevant anyway.
+So it is not a real check. `camera_finder._AC_SERVICES` has its own list and stops the POV feature if one of them is running.

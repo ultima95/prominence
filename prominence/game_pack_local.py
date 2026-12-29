@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -8,7 +9,10 @@ from typing import Any
 
 def load_game_pack(path: Path) -> SimpleNamespace:
     """Load a parameter file and return as a SimpleNamespace (attribute access)."""
-    data = json.loads(path.read_text(encoding='utf-8'))
+    text = path.read_text(encoding='utf-8-sig')
+    # JSON has no hex numbers, but addresses get pasted as 0x...; accept them.
+    text = re.sub(r'(:\s*)(0[xX][0-9a-fA-F]+)(?=\s*[,}])', lambda m: m[1] + str(int(m[2], 16)), text)
+    data = json.loads(text)
     return _to_ns(data)
 
 

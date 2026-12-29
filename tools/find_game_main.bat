@@ -1,5 +1,5 @@
 @echo off
-:: find_game_main.bat — Run as Administrator
+:: find_game_main.bat - Run as Administrator
 :: Finds game_main address for Prominence Standalone POV feature
 
 net session >nul 2>&1

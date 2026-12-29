@@ -4,6 +4,11 @@ Loaded by `game_pack_local.load_game_pack(path)` → `SimpleNamespace` (recursiv
 Served by original app from `https://daat-admin-web.vercel.app/api/v1/game-pack`.
 Strip `signature` field before saving locally.
 
+- **0 means not set**, for bases and offsets alike.
+- JSON has no hex. The loader also accepts `0x...` after a colon (bare or quoted for `bases`), but GamePack Editor reads strict JSON, so prefer decimal.
+- `profile` decides which profile is used at attach, whatever is chosen under Setup, Profile.
+- FOV and Distance need no pack at all. `bases.game_main` is only their backup.
+
 ## Top-level keys ([C] = confirmed from binary strings)
 
 ```json
@@ -64,9 +69,8 @@ Other hardcoded values (from binary):
 
 ```python
 # looks for FLAT key directly on game_pack.offsets namespace
-getattr(session._game_pack.offsets, 'pov_address', None)
 getattr(session._game_pack.offsets, 'engine_speed', None)
 getattr(session._game_pack.offsets, 'engine_turn_rate', None)
 ```
 
-POV does NOT use this path anymore — `PovFeature` uses hardcoded camera offsets directly.
+Returns None if the value or `game_main` is 0. `offsets.pov_address` is not used by anything.

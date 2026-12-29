@@ -101,6 +101,9 @@ Add the new purpose to the table in `.claude/write-pipeline.md` with correct pro
 ## Notes
 
 - Tick-based features (missile, skill-cd, pet, any new engine): use `set_write_service(None)` to disable if no `.stop()`, or `stop()` if available.
-- POV-style (write-on-change, no tick): implement directly in toggle/value handlers — no engine class needed.
-- For features needing GamePack offsets: use `_resolve_offset(session, 'field_name')` in features_panel, or `resolver.resolve_address(session, entry)` in engine. These return `None` until real GamePack is loaded.
-- `q_m.running()` always False — no AC concern for SkyClient DX11.
+- POV-style (no engine): one `tick()` that applies whatever is switched on, called by the timer and on every change. See `CameraPanel.tick`. For a number, reuse `widgets.SliderRow`.
+- To find an object without a GamePack, search by class name like `camera_finder`. Run it on a thread, re-check the vtable before each write, and expose a `status` text.
+- For features needing GamePack offsets: use `_resolve_offset(session, 'field_name')` in features_panel, or `resolver.resolve_address(session, entry)` in engine. These return `None` until real GamePack is loaded; tell the user through `self._status` instead of failing silently.
+- `q_m.running()` is always False, so it protects nothing. New memory searches must do the service check in `camera_finder.find`.
+- On detach, restore anything you changed in `on_session_detached`; the session is still alive there.
+- Add a test in `tests/` with a fake game (see `tests/test_pack_to_pov.py`, and `tests/test_ui.py` for the windows). `q_a.py`, `reader.py` and `q_m.py` cannot be imported on macOS, so keep logic out of them.

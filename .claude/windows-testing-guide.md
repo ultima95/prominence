@@ -17,7 +17,9 @@ git tag v0.1.0 && git push origin main --tags
 ```
 Download artifact from GitHub Actions → `prominence-standalone.exe`.
 
-## GamePack setup (do this first — without it POV write silently fails)
+## Pack file
+
+Not needed for FOV and Distance. A real GamePack only matters for the other features.
 
 **Where to place it:**
 - Compiled exe: create `game_packs\` folder next to `prominence-standalone.exe`
@@ -39,48 +41,53 @@ certutil -addstore root "$env:USERPROFILE\.mitmproxy\mitmproxy-ca-cert.cer"
 # Set system proxy 127.0.0.1:8080, run Prominence, capture /api/v1/game-pack
 ```
 
-**Filename:** any `.json` name works — it becomes the display name in the pack dropdown.
+**Filename:** any `.json` name works — it becomes the name under Setup, Game pack.
 
 ## Phase 3 gate test checklist
 
 Run SkyClient DX11 (version 5.2.6.46) first. Then:
 
-- [ ] `python run.py` → window opens, no crash
-- [ ] Profile dropdown shows `skyclient_dx11`
-- [ ] Pack dropdown shows `skyclient_dx11_5.2.6.46`
-- [ ] Edit → GamePack Editor → editor dialog opens with real values
-- [ ] Click Attach → status shows "● Attached (pid XXXX)"
-- [ ] POV group enables
-- [ ] Check "Enable" POV → zoom effect visible in game
-- [ ] Move slider → FOV changes
-- [ ] Uncheck "Enable" → zoom restored
-- [ ] Detach → status shows "○ Not attached", controls disable
+- [ ] `python run.py` → "Waiting for the game" if the game is not running
+- [ ] Close `zoom.py`, start the game → "Connected to SkyClient" within a few seconds
+- [ ] In game → "Camera ready". Note the time in Help → Diagnostics, and whether it says "pointer in the exe"
+- [ ] Drag Field of view → the row ticks itself and the view changes
+- [ ] Set Distance to 300 → the view moves back
+- [ ] Back to normal view → normal
+- [ ] Change map with a row ticked → the view comes back by itself
+- [ ] Disconnect with a row ticked → normal view; Connect → the change is back
+- [ ] Close the app with a row ticked → normal view
+- [ ] Close the game → "Waiting for the game"; start it again → it reconnects
+- [ ] Keep on top works over the game window (exclusive fullscreen may still cover it)
+- [ ] Help → Diagnostics → Copy report → paste somewhere: no Windows user name in it
 
 ## Expected attach log output
 
+Shown in Help → Diagnostics.
+
 ```
-INFO  session_panel: attaching skyclient_dx11
-INFO  session_manager: found SkyClient.exe pid=XXXX
-INFO  session_manager: MemoryReader opened
-INFO  session_manager: native extension ready for profile=skyclient_dx11
-INFO  session_manager: session established pid=XXXX profile=skyclient_dx11
-INFO  session_panel: attached pid=XXXX
+INFO  attach: found SkyClient.exe pid=XXXX
+INFO  attach: MemoryReader opened
+INFO  attach: bases from pack: {}
+INFO  attach: native extension ready for profile=skyclient_dx11
+INFO  attach: session established pid=XXXX profile=skyclient_dx11
+INFO  camera found at 0x... (pointer in the exe, 0.x s)
 ```
 
-## If attach fails
+## If something does not work
 
-| Error | Cause | Fix |
-|---|---|---|
-| "process not found: SkyClient.exe" | Game not running | Start SkyClient first |
-| "OpenProcess failed" | Insufficient permissions | Run as admin |
-| AOB scan finds nothing / game_main=0 | Mock GamePack (no real patterns) | Capture real GamePack first |
-| `ImportError: No module named 'PySide6'` | PySide6 not installed | `pip install PySide6` |
+Help → Diagnostics (F12) shows which step fails. **Copy report** puts everything into the clipboard.
 
-## If POV write silently fails
+| Message | Meaning |
+|---|---|
+| Waiting for the game | `SkyClient.exe` is not running. For another client choose it under Setup, Profile |
+| Could not connect ... administrator | Game runs as administrator: run the app as administrator too |
+| Looking for the camera... | Still searching; the full search can take seconds |
+| No camera yet | Not in game; it retries every 5 s |
+| Found 2 cameras | Ambiguous, so nothing is written unless `bases.game_main` in the pack leads to a valid camera |
+| The game did not accept the change | Windows refused the write: run as administrator |
+| anti-cheat service ... is running | Stopped on purpose. Not something to work around |
+| Game pack ... could not be read | Broken JSON. FOV and Distance still work |
+| `No module named 'PySide6'` | `pip install PySide6` |
 
-Check `session._bases['game_main']` is non-zero (requires real GamePack patterns). Enable debug logging:
-```python
-import logging
-logging.basicConfig(level=logging.DEBUG)
-```
-Then `pov_feature` debug lines will show cam_slot resolution.
+Compare with `python tools\zoom.py` (shows the camera, changes nothing). If that works and the app does not,
+the fault is in the app. If the view ever stays changed: `python tools\zoom.py --reset`.

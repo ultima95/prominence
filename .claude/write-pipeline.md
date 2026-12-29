@@ -18,6 +18,10 @@ FeaturesPanel toggle/slider
 
 Handle is opened and closed on every write (not cached). This is the original behavior.
 
+`Win32WriteService` logs failed writes and does not raise, so a normal return does not prove the value was written. `PovFeature._written` reads it back.
+
+**Unset addresses:** `features_panel._resolve_offset` returns None when the offset or `game_main` is 0. Keep that guard: `game_main + 0` is a live pointer in the exe, and writing there would likely crash the game.
+
 ## Write purposes — allowed per profile [C from q_b.py]
 
 | Purpose constant | skyclient | skyclient_dx11 | dreamace |
@@ -33,7 +37,7 @@ Handle is opened and closed on every write (not cached). This is the original be
 | `pet_reattack` | ✓ | ✓ | — |
 | `teleport` | ✓ | — | — |
 
-**Key:** `skyclient_dx11` uses `agear_projection` (not `agear_pov`). `PovFeature` calls `build_pov_write_service` which uses `agear_pov` purpose — but `skyclient_dx11` doesn't allow `agear_pov`. **This is a bug to fix.** Use `build_camera_projection_write_service` (purpose=`agear_projection`) for DX11 POV.
+**Key:** `skyclient_dx11` uses `agear_projection` (not `agear_pov`). `CameraPanel._write_service` picks the right builder per profile; use it for anything that writes the camera.
 
 ## Write policy gates (q_b)
 

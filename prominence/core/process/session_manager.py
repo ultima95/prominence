@@ -4,6 +4,8 @@ import sys
 from dataclasses import dataclass, field
 from typing import Optional, Any
 
+from prominence.core.process.find_process import find_pids
+
 _log = logging.getLogger(__name__)
 
 
@@ -41,25 +43,20 @@ class SessionManager:
     def find_pid(self, process_name: str) -> Optional[int]:
         """Return the PID of the first process with the given name, or None."""
         try:
-            import psutil
-            for p in psutil.process_iter(['pid', 'name']):
-                if p.info['name'] == process_name:
-                    return p.info['pid']
-        except ImportError:
-            # psutil not available — fall back to tasklist on Windows
-            if sys.platform == 'win32':
-                import subprocess
-                result = subprocess.run(
-                    ['tasklist', '/FI', f'IMAGENAME eq {process_name}', '/FO', 'CSV', '/NH'],
-                    capture_output=True, text=True
-                )
-                for line in result.stdout.strip().splitlines():
-                    parts = line.strip('"').split('","')
-                    if len(parts) >= 2 and parts[0] == process_name:
-                        return int(parts[1])
+            pids = find_pids(process_name)
+            return pids[0] if pids else None
         except Exception as exc:
             _log.warning("find_pid: error searching for %s: %s", process_name, exc)
-        return None
+            return None
+
+    def is_running(self) -> bool:
+        """False once the attached game process is gone."""
+        if self._session is None:
+            return False
+        try:
+            return self._session.pid in find_pids(self._session.profile.process_name)
+        except Exception:
+            return True     # cannot tell, so do not drop a working session
 
     def attach(self, profile, game_pack) -> Session:
         """
@@ -83,10 +80,11 @@ class SessionManager:
                 reader = MemoryReader(pid, profile.key)
                 _log.info("attach: MemoryReader opened")
             except Exception as exc:
-                raise AttachError(f"OpenProcess failed: {exc}") from exc
+                raise AttachError(f"{exc}. Try running this app as administrator.") from exc
 
-        # Run AOB scan via native extension (Windows-only)
-        bases: dict = {}
+        # The native scan below does not report addresses, so the pack is the only source of bases
+        bases = _pack_bases(game_pack)
+        _log.info("attach: bases from pack: %s", {k: hex(v) for k, v in bases.items()})
         if sys.platform == 'win32' and reader is not None:
             from prominence.core import native_twin
             if native_twin.has(profile.key):
@@ -103,7 +101,7 @@ class SessionManager:
                 except AttachError:
                     raise
                 except Exception as exc:
-                    _log.warning("attach: native extension error (continuing without bases): %s", exc)
+                    _log.warning("attach: native extension error (continuing with pack bases): %s", exc)
             else:
                 _log.warning("attach: native extension does not support profile %s", profile.key)
 
@@ -126,6 +124,13 @@ class SessionManager:
             except Exception as exc:
                 _log.warning("detach: error closing reader: %s", exc)
         _log.info("detach: session closed (pid=%d)", session.pid)
+
+
+def _pack_bases(game_pack: Any) -> dict:
+    """Return the non-zero base addresses of a game pack. 0 means not set."""
+    raw = getattr(getattr(game_pack, 'bases', None), '__dict__', {})
+    bases = {k: int(v, 0) if isinstance(v, str) else int(v or 0) for k, v in raw.items()}
+    return {k: v for k, v in bases.items() if v}
 
 
 def _make_host(profile_key: str, reader: Any, game_pack: Any) -> Any:

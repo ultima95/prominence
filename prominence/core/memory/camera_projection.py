@@ -12,12 +12,12 @@ if TYPE_CHECKING:
     from prominence.core.memory.camera_reader import _CamCfg
 
 # Numeric constants [C] from extracted/numeric_offsets_findings.txt
-COLLAPSED_PROJ_Y      = -4.371139e-08
+COLLAPSED_PROJ_Y      = -4.371139e-08   # 1/tan(180°/2) — not a zoom; left as [C]
 _PROOF_REL_TOLERANCE  = 0.0001
 MIN_PROJECTION_SCALE  = 0.001
 MAX_PROJECTION_SCALE  = 100.0
 
-# rebuilt_scales() internal constants [C]
+# rebuilt_scales() internal constants [C] — recovered from binary
 _SCALE_STEP     = 0.05
 _SCALE_FINE     = 0.01
 _SCALE_HALF     = 0.5
@@ -45,14 +45,15 @@ def read(reader: object, cfg: _CamCfg) -> ProjectionState:  # [C] function exist
     return ProjectionState(fov=fov, aspect=aspect, proj_x=proj_x, proj_y=proj_y)
 
 
-def rebuilt_scales(fov_deg: float) -> tuple[float, float]:  # [C] exists; body [I]
-    # Recomputes proj_x / proj_y from fov. Uses math.tan and the recovered constants.
-    half_fov = math.radians(fov_deg) * _SCALE_HALF
+def rebuilt_scales(fov_rad: float, aspect: float) -> tuple[float, float]:  # [C] exists; body [I]
+    # Recomputes proj_x / proj_y from FOV (radians) and aspect ratio.
+    # Formula: y = 1/tan(fov/2), x = y/aspect.  Both proj_x and proj_y must be written.
+    half_fov = fov_rad * _SCALE_HALF
     t = math.tan(half_fov)
     if t == 0.0:
         t = _SCALE_FINE
-    proj_x = 1.0 / t  # [I]
-    proj_y = proj_x * _SCALE_FOUR / _SCALE_TWO  # [I]
+    proj_y = 1.0 / t            # [I]
+    proj_x = proj_y / aspect    # [I]
     return proj_x, proj_y
 
 

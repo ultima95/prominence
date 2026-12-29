@@ -1,116 +1,74 @@
-# pov.ps1 — Simple POV/FOV override for SkyClient DX11
-# Double-click pov.bat to run. No game_main needed.
+# pov.ps1 - Camera zoom for SkyClient via zoom.py
+# Requires Python in PATH. Run via pov.bat (auto-elevates) or directly.
 #
-# What it does:
-#   1. Finds camera in game memory (scans for COLLAPSED_PROJ_Y marker)
-#   2. Restores the collapsed projection (un-zooms)
-#   3. Writes your chosen FOV and keeps it active in a loop
+#   pov.bat             interactive: asks for FOV
+#   pov.bat 72          set 72 degrees vertical FOV
+#   pov.bat reset       restore normal view (if window was closed early)
 #
-# Usage: runs interactively — enter FOV when prompted
+# Smaller degrees = more zoomed in. Range: 1-1000.
+# Ctrl+C restores normal view automatically.
 
-param([float]$TargetFOV = 0)
+param([string]$Arg1 = "")
 
-Add-Type -TypeDefinition @"
-using System; using System.Runtime.InteropServices;
-public class M {
-    [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(int a, bool b, int pid);
-    [DllImport("kernel32.dll")] public static extern bool ReadProcessMemory(IntPtr h, IntPtr a, byte[] buf, int s, out int r);
-    [DllImport("kernel32.dll")] public static extern bool WriteProcessMemory(IntPtr h, IntPtr a, byte[] buf, int s, out int w);
-    [DllImport("kernel32.dll")] public static extern int VirtualQueryEx(IntPtr h, IntPtr a, byte[] mbi, int s);
-    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
-}
-"@ -ErrorAction SilentlyContinue
-
-$COLLAPSED_F = -4.371139e-08
-$PROJ_Y_NORMAL = 1.027    # normal proj_y for 120° FOV on 16:9
-$VIEW_OFFSET  = 80        # FOV float at cam_slot + 80
-$PROJ_Y_OFF   = 244       # proj_y at cam_slot + 244
-
-function ToBytes4([float]$v) { [System.BitConverter]::GetBytes($v) }
-function ToBytes8([long]$v)  { [System.BitConverter]::GetBytes($v) }
-function ReadF32($h, $addr) {
-    $b = New-Object byte[] 4; $r = 0
-    [M]::ReadProcessMemory($h, [IntPtr]$addr, $b, 4, [ref]$r) | Out-Null
-    if ($r -eq 4) { [System.BitConverter]::ToSingle($b, 0) } else { [float]::NaN }
-}
-function WriteF32($h, $addr, [float]$val) {
-    $b = ToBytes4 $val; $w = 0
-    [M]::WriteProcessMemory($h, [IntPtr]$addr, $b, 4, [ref]$w) | Out-Null
-    $w -eq 4
-}
+$ErrorActionPreference = "Stop"
+$script_dir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$zoom       = Join-Path $script_dir "zoom.py"
 
 Write-Host ""
 Write-Host "=== Prominence POV Tool ===" -ForegroundColor Cyan
-Write-Host "Simple FOV writer for SkyClient DX11. No complex setup needed." -ForegroundColor DarkGray
 Write-Host ""
 
-# ── Get process ───────────────────────────────────────────────────────────────
-$proc = Get-Process -Name "SkyClient" -ErrorAction SilentlyContinue
-if (-not $proc) { Write-Host "ERROR: SkyClient.exe not running." -ForegroundColor Red; Read-Host; exit }
-$h = [M]::OpenProcess(0x0038, $false, $proc.Id)   # VM_READ | VM_WRITE | VM_OPERATION
-if ($h -eq [IntPtr]::Zero) {
-    Write-Host "ERROR: Cannot open process. Run as Administrator." -ForegroundColor Red; Read-Host; exit
+if (-not (Test-Path $zoom)) {
+    Write-Host "ERROR: $zoom not found." -ForegroundColor Red
+    Write-Host "Put zoom.py and probe.py in the same folder as pov.bat." -ForegroundColor Yellow
+    Read-Host "Press Enter to exit"
+    exit 1
 }
-Write-Host "Attached to SkyClient.exe (pid $($proc.Id))" -ForegroundColor Green
 
-# ── Find camera via COLLAPSED_PROJ_Y scan ─────────────────────────────────────
-Write-Host "Scanning for camera... (requires original Prominence POV to have been active)" -ForegroundColor Yellow
-$cpBytes = ToBytes4 $COLLAPSED_F
-$mbi = New-Object byte[] 48
-$camSlot = $null
-$addr = 0x10000L
+$python = $null
+foreach ($candidate in @("python", "python3", "py")) {
+    try {
+        $v = & $candidate --version 2>&1
+        if ($v -match "Python 3") { $python = $candidate; break }
+    } catch {}
+}
+if (-not $python) {
+    Write-Host "ERROR: Python 3 not found in PATH." -ForegroundColor Red
+    Write-Host "Install Python from https://python.org and add it to PATH." -ForegroundColor Yellow
+    Read-Host "Press Enter to exit"
+    exit 1
+}
 
-while ($addr -lt 0x7FFFFFFF0000L -and -not $camSlot) {
-    $r = [M]::VirtualQueryEx($h, [IntPtr]$addr, $mbi, 48)
-    if ($r -eq 0) { break }
-    $base  = [System.BitConverter]::ToInt64($mbi, 0)
-    $asize = [System.BitConverter]::ToInt64($mbi, 24)
-    $state = [System.BitConverter]::ToInt32($mbi, 32)
-    $prot  = [System.BitConverter]::ToInt32($mbi, 36) -band 0xFF
-    if ($state -eq 0x1000 -and $prot -in @(2,4,32,64) -and $asize -gt 0 -and $asize -lt 0x4000000) {
-        $chunk = New-Object byte[] $asize; $rd = 0
-        if ([M]::ReadProcessMemory($h, [IntPtr]$base, $chunk, $asize, [ref]$rd)) {
-            for ($i = 0; $i -le $rd - 4; $i += 4) {
-                if ($chunk[$i] -eq $cpBytes[0] -and $chunk[$i+1] -eq $cpBytes[1] -and
-                    $chunk[$i+2] -eq $cpBytes[2] -and $chunk[$i+3] -eq $cpBytes[3]) {
-                    $cs = $base + $i - 244
-                    if ($cs -gt 0x10000) {
-                        $fov = ReadF32 $h ($cs + $VIEW_OFFSET)
-                        Write-Host ("  Found! cam_slot=0x{0:X}  current_fov={1:F1}deg" -f $cs, $fov) -ForegroundColor Green
-                        $camSlot = $cs
-                        break
-                    }
-                }
-            }
-        }
+Write-Host "Using: $python" -ForegroundColor DarkGray
+Write-Host ""
+
+if ($Arg1 -eq "reset") {
+    Write-Host "Restoring normal view..." -ForegroundColor Yellow
+    & $python $zoom --reset
+    exit $LASTEXITCODE
+}
+
+if ($Arg1 -match "^\d+(\.\d+)?$") {
+    $fov = [float]$Arg1
+    if ($fov -lt 1 -or $fov -gt 1000) {
+        Write-Host "ERROR: FOV must be 1-1000 degrees." -ForegroundColor Red
+        Read-Host "Press Enter to exit"
+        exit 1
     }
-    $addr = $base + $asize
+    Write-Host "Setting FOV = $fov degrees. Ctrl+C to restore normal." -ForegroundColor Cyan
+    & $python $zoom --fov $fov
+    exit $LASTEXITCODE
 }
 
-if (-not $camSlot) {
-    Write-Host ""
-    Write-Host "Camera not found via COLLAPSED scan." -ForegroundColor Red
-    Write-Host "Enter cam_slot manually (from previous diff scan, e.g. 0x49BE67D0):" -ForegroundColor Yellow
-    $input = Read-Host "cam_slot (hex)"
-    try { $camSlot = [Convert]::ToInt64($input.Trim().Replace("0x",""), 16) }
-    catch { Write-Host "Invalid. Exiting."; [M]::CloseHandle($h); exit }
+Write-Host "Enter target FOV in degrees (1-1000)." -ForegroundColor Yellow
+Write-Host "  Smaller = more zoomed in.  72 = default game FOV.  40 = sniper zoom." -ForegroundColor DarkGray
+$inp = Read-Host "FOV"
+try { $fov = [float]$inp } catch { Write-Host "Invalid input. Exiting."; exit 1 }
+if ($fov -lt 1 -or $fov -gt 1000) {
+    Write-Host "ERROR: FOV must be 1-1000." -ForegroundColor Red
+    Read-Host "Press Enter to exit"
+    exit 1
 }
-
-# ── Restore proj_y (un-collapse camera) ───────────────────────────────────────
-$curProjY = ReadF32 $h ($camSlot + $PROJ_Y_OFF)
-Write-Host ("Restoring proj_y: {0:F6} → {1:F3}" -f $curProjY, $PROJ_Y_NORMAL) -ForegroundColor Yellow
-WriteF32 $h ($camSlot + $PROJ_Y_OFF) $PROJ_Y_NORMAL | Out-Null
-
-# ── Ask for FOV ───────────────────────────────────────────────────────────────
-if ($TargetFOV -eq 0) {
-    Write-Host ""
-    $inp = Read-Host "Enter target FOV in degrees (e.g. 65 for narrow zoom, 120 for normal)"
-    try { $TargetFOV = [float]$inp } catch { $TargetFOV = 90.0 }
-}
-Write-Host "Setting FOV = $TargetFOV degrees and keeping it active. Press Ctrl+C to stop." -ForegroundColor Cyan
-
-# ── Write loop ────────────────────────────────────────────────────────────────
-while ($true) {
-    $ok = WriteF32 $h ($camSlot + $VIEW_OFFSET) $TargetFOV
-    Start-Sleep -Milliseconds 200
-}
+Write-Host ""
+Write-Host "Setting FOV = $fov degrees. Ctrl+C to restore normal." -ForegroundColor Cyan
+& $python $zoom --fov $fov

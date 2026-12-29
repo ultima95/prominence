@@ -10,6 +10,8 @@
 
 `p_c = dataclasses.replace(p_b, key='skyclient_dx11', renderer='dx11', expected_client_version='5.2.6.46')`
 
+`skyclient` and `skyclient_dx11` share the process name but not the camera offset (-136 / -240). The pack's `"profile"` picks the right one at attach; without a pack it is `skyclient_dx11` unless changed under Setup, Profile.
+
 **Focus target: `skyclient_dx11`.** DreamAce driver path (`driver_reader.py`) is out of scope.
 
 ## GameProfile fields
