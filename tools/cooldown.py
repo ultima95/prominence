@@ -41,7 +41,7 @@ import probe
 
 MIN_CD_MS: float = 0.0
 MAX_CD_WRITE_MS: float = 30000.0   # write cap — matches SkillCooldownEngine.MAX_TARGET_MS
-MAX_CD_READ_MS: float = 600000.0   # scan/read range — matches skill_cooldown_reader MAX_SANE_MS (10 min)
+MAX_CD_READ_MS: float = 1800000.0  # scan/read range — 30 min cap (some skills have very long CDs)
 MAX_CD_MS = MAX_CD_WRITE_MS        # alias for --address mode validation
 TOLERANCE_MS: float = 1.0
 POLL_S: float = 0.05
